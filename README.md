@@ -53,7 +53,3 @@ Detail sets the simulation width (800, 1200 or 1600). PNG export renders at 1x, 
 ```bash
 claude mcp add metaball-effects -- node /path/to/metaball-effects/mcp/server.mjs
 ```
-
-## 3D mode
-
-`3d.html` turns the same text or composition into a solid mesh, rendered with three.js (vendored in `vendor/`, MIT).
