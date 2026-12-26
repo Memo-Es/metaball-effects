@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Metaball Type, WebGL2</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Bowlby+One&family=Rubik+Mono+One&family=Unbounded:wght@900&family=Fraunces:opsz,wght@144,900&display=swap" />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Bowlby+One&family=Rubik+Mono+One&family=Unbounded:wght@200..900&family=Fraunces:opsz,wght@144,100..900&family=Inter:wght@100..900&display=swap" />
 <link rel="stylesheet" href="style.css" />
 <style>
 .canvas-frame { aspect-ratio: 16 / 9; flex: none; min-height: 0; width: 100%; }
@@ -53,12 +53,11 @@ const PALETTES = {
   rainbow: { label: 'Rainbow', ground: '#000000', outline: '#000000', outlineOn: false,
     ramp: ['#2a7bff', '#12d8ff', '#17f0a0', '#f5ff1a', '#ff9a1a', '#ff2a2a', '#ff2ad8', '#8a3bff', '#2a7bff'] },
 };
-const FONTS = ['Archivo Black', 'Bowlby One', 'Rubik Mono One', 'Unbounded', 'Fraunces'];
 const SIMS = { Fast: 800, Balanced: 1200, Fine: 1600 };
 
 const P_BALLS = [{ x: 625, y: 268, r: 100 }, { x: 625, y: 452, r: 52 }, { x: 625, y: 640, r: 100 }, { x: 890, y: 352, r: 160 }, { x: 815, y: 482, r: 64 }, { x: 775, y: 372, r: 44, hole: true }];
 const S = {
-  source: 'text', fit: 0.7, text: 'Fluid', font: 'Archivo Black', size: 430,
+  source: 'text', fit: 0.7, text: 'Fluid', font: 'Archivo Black', family: 'Archivo Black', face: 0, weight: 900, track: 0, lineH: 1, align: 'center', textCase: 'none', wide: 1, slant: 0, textRot: 0, textX: 0, textY: 0, size: 430,
   spread: 1.0, drift: 45, speed: 0.5, cursor: 120,
   gooBlur: 10, thr: 0.45, detail: 'Balanced', rough: 0,
   depth: 80, soft: 20, round: 0.6,
@@ -538,26 +537,45 @@ function buildLut() {
 const hex3 = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
 
 // ---------- source: text and SVG, rasterised each frame ----------
-let layoutDirty = true, base = [], totalW = 0;
+let layoutDirty = true, lines = [], blockW = 0, capH = 0;
+const fontCss = (size) => `${S.weight} ${size}px "${S.font}", system-ui, sans-serif`;
 function layoutText() {
-  rc.font = `${S.size}px "${S.font}", system-ui, sans-serif`;
-  const ch = [...S.text]; base = [];
-  for (let i = 0; i < ch.length; i++) base.push(rc.measureText(ch.slice(0, i).join('')).width);
-  totalW = rc.measureText(S.text).width; layoutDirty = false;
+  rc.font = fontCss(S.size);
+  const raw = S.textCase === 'upper' ? S.text.toUpperCase() : S.textCase === 'lower' ? S.text.toLowerCase() : S.text;
+  lines = raw.split('\n').map((ln) => {
+    const ch = [...ln], tr = S.track * S.size;
+    const xs = ch.map((_, i) => rc.measureText(ch.slice(0, i).join('')).width + tr * i);
+    return { ch, xs, w: Math.max(0, rc.measureText(ln).width + tr * (ch.length - 1)) };
+  });
+  blockW = Math.max(1, ...lines.map((l) => l.w));
+  capH = rc.measureText('H').actualBoundingBoxAscent || S.size * 0.72;
+  layoutDirty = false;
 }
 let t = 0, playing = true, last = 0, frame = 0, dirty = true, pointer = null, cx = W / 2, cy = H / 2, cr = 0;
 const wob = (i, a, b) => [Math.sin(t * S.speed * a + i * 1.7) + 0.5 * Math.sin(t * S.speed * b + i * 2.9), Math.cos(t * S.speed * 1.1 + i * 1.1) + 0.5 * Math.sin(t * S.speed * 0.5 + i * 3.3)];
 
 function drawText() {
   if (layoutDirty) layoutText();
-  rc.font = `${S.size}px "${S.font}", system-ui, sans-serif`; rc.textBaseline = 'alphabetic';
-  const ch = [...S.text], left = (W - totalW) / 2, baseline = H / 2 + S.size * 0.35, mid = W / 2;
-  ch.forEach((c, i) => {
-    const [a, b] = wob(i, 1.3, 0.7);
-    const x = mid + (left + base[i] - mid) * S.spread + S.drift * a;
-    const y = baseline + S.drift * 0.8 * b;
-    rc.fillText(c, x, y);
+  rc.font = fontCss(S.size); rc.textBaseline = 'alphabetic';
+  const lh = S.size * S.lineH, first = -((lines.length - 1) * lh + capH) / 2 + capH;
+  rc.save();
+  rc.translate(W / 2 + S.textX, H / 2 + S.textY); rc.rotate((S.textRot * Math.PI) / 180);
+  rc.transform(1, 0, -Math.tan((S.slant * Math.PI) / 180), 1, 0, 0); rc.scale(S.wide, 1);
+  let n = 0;
+  lines.forEach((l, li) => {
+    const left = S.align === 'left' ? -blockW / 2 : S.align === 'right' ? blockW / 2 - l.w : -l.w / 2, y0 = first + li * lh, c0 = left + l.w / 2;
+    l.ch.forEach((c, i) => {
+      const [a, b] = wob(n++, 1.3, 0.7);
+      rc.fillText(c, c0 + (left + l.xs[i] - c0) * S.spread + (S.drift * a) / S.wide, y0 * S.spread + S.drift * 0.8 * b);
+    });
   });
+  rc.restore();
+}
+function fitText() {      // size the block to sit inside the frame, whatever its rotation
+  layoutText();
+  const w = blockW * S.wide, hh = (lines.length - 1) * S.size * S.lineH + capH * 1.35, a = (S.textRot * Math.PI) / 180;
+  const bw = Math.abs(w * Math.cos(a)) + Math.abs(hh * Math.sin(a)), bh = Math.abs(w * Math.sin(a)) + Math.abs(hh * Math.cos(a));
+  S.size = Math.round(Math.max(40, Math.min(900, S.size * Math.min((W * 0.82) / bw, (H * 0.78) / bh)))); S.textX = 0; S.textY = 0; layoutDirty = true; dirty = true; refresh();
 }
 
 let units = [], shapes = [], container = null, fitSc = 1, mid = { x: 0, y: 0 };
@@ -1130,7 +1148,7 @@ function ptSlider(label, key, min, max, step, format) {
 }
 const opts = (...a) => a.map((v) => ({ value: v, label: v[0].toUpperCase() + v.slice(1) }));
 const meltBox = h('div', {},
-  h('div', { class: 'field' }, h('div', { class: 'field-row' }, h('div', { class: 'field-name' }, 'Deform points')),
+  h('div', { class: 'field' },
     h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: addPoint }, 'Add point'), showIf(h('button', { class: 'btn', onclick: delPoint }, 'Delete point'), () => !!selPt()))),
   showIf(h('div', {},
     chips('Effect', opts('melt', 'smear', 'attract', 'bulge', 'twirl', 'ripple', 'drop'), (v) => selPt()?.type === v, (v) => ptSet('type', v)),
@@ -1141,37 +1159,130 @@ const meltBox = h('div', {},
     chips('Handles', [{ value: true, label: 'Show' }, { value: false, label: 'Hide' }], (v) => S.showHandles === v, (v) => set('showHandles', v)),
     h('div', { class: 'hint' }, 'Drag a white dot to place a point. The second dot changes its reach. Up to 8 points.')), () => !!selPt()),
   h('div', { class: 'field' }, h('button', { class: 'btn', onclick: toBalls }, 'Edit as balls')));
-// ---------- installed and uploaded fonts ----------
-async function useFont(family) {
-  S.font = family; try { await document.fonts.load(`80px "${family}"`); } catch (e) {}
-  if (!FONTS.includes(family)) FONTS.push(family);
-  layoutDirty = true; dirty = true; refresh();
-}
-const fontSel = h('select', { class: 'text-input', style: 'margin-top:8px', hidden: true });
-fontSel.addEventListener('change', () => { if (fontSel.value) useFont(fontSel.value); });
-const fontMsg = h('div', { class: 'hint', style: 'margin-top:6px' }, '');
-async function loadInstalled() {
-  if (!window.queryLocalFonts) { fontMsg.textContent = 'This browser cannot list installed fonts (use Chrome or Edge). Upload a font file instead.'; return; }
+// ---------- font library ----------
+const LIB = new Map();   // family -> { group, faces: [{ label, rank, css, range, load }] }
+for (const [name, range] of [['Archivo Black'], ['Bowlby One'], ['Rubik Mono One'], ['Unbounded', [200, 900]], ['Fraunces', [100, 900]], ['Inter', [100, 900]]])
+  LIB.set(name, { group: 'Built in', faces: [{ label: range ? 'Variable' : 'Regular', rank: 400, css: name, range, load: () => document.fonts.load(`${range ? 900 : 400} 80px "${name}"`) }] });
+const RANKS = [['hairline', 100], ['thin', 100], ['extralight', 200], ['ultralight', 200], ['semilight', 350], ['light', 300], ['book', 380], ['regular', 400], ['normal', 400], ['medium', 500], ['semibold', 600], ['demibold', 600], ['extrabold', 800], ['ultrabold', 800], ['bold', 700], ['extrablack', 950], ['black', 900], ['heavy', 900]];
+const rankOf = (style) => { const k = style.toLowerCase().replace(/[^a-z]/g, ''); const hit = RANKS.find(([w]) => k.includes(w)); return (hit ? hit[1] : 400) + (/italic|oblique/.test(k) ? 1 : 0); };
+function wghtRange(buf) {   // weight axis of a variable ttf or otf, read from its fvar table
   try {
-    const list = await window.queryLocalFonts(), fam = [...new Set(list.map((f) => f.family))].sort((x, y) => x.localeCompare(y));
-    fontSel.replaceChildren(h('option', { value: '' }, `Installed fonts (${fam.length})`), ...fam.map((f) => h('option', { value: f }, f)));
-    fontSel.hidden = false; fontMsg.textContent = '';
-  } catch (e) { fontMsg.textContent = 'Access to installed fonts was blocked here. Allow it in the browser prompt, or upload a font file. Pages inside embedded viewers often cannot ask.'; }
+    const d = new DataView(buf), tag = (o) => String.fromCharCode(d.getUint8(o), d.getUint8(o + 1), d.getUint8(o + 2), d.getUint8(o + 3));
+    for (let i = 0; i < d.getUint16(4); i++) {
+      const rec = 12 + i * 16; if (tag(rec) !== 'fvar') continue;
+      const off = d.getUint32(rec + 8), first = off + d.getUint16(off + 4), size = d.getUint16(off + 10);
+      for (let a = 0; a < d.getUint16(off + 8); a++) { const o = first + a * size; if (tag(o) === 'wght') return [d.getInt32(o + 4) / 65536, d.getInt32(o + 12) / 65536]; }
+    }
+  } catch (e) {}
+  return null;
 }
-const fontFile = h('input', { type: 'file', accept: '.ttf,.otf,.woff,.woff2', hidden: true });
+let faceSeq = 0;
+function bufferFace(label, getBuffer, guessVariable) {
+  const face = { label, rank: rankOf(label), css: `face-${++faceSeq}`, range: null, ready: null };
+  face.load = () => face.ready || (face.ready = (async () => {
+    const buf = await getBuffer(); face.range = wghtRange(buf) || (guessVariable ? [100, 900] : null);
+    const ff = new FontFace(face.css, buf, face.range ? { weight: `${face.range[0]} ${face.range[1]}` } : {});
+    await ff.load(); document.fonts.add(ff);
+  })());
+  return face;
+}
+function addFace(family, group, face) {
+  let f = LIB.get(family); if (!f || f.group !== group) { f = { group, faces: [] }; LIB.set(family, f); }
+  f.faces = [...f.faces.filter((x) => x.label !== face.label), face].sort((a, b) => a.rank - b.rank);
+}
+async function pickFace(family, index) {
+  const f = LIB.get(family); if (!f) return;
+  const i = index ?? f.faces.reduce((best, x, j) => (Math.abs(x.rank - 700) < Math.abs(f.faces[best].rank - 700) ? j : best), 0), face = f.faces[i];
+  try { await face.load(); } catch (e) { fontMsg.textContent = `${family} could not be loaded.`; return; }
+  S.family = family; S.face = i; S.font = face.css;
+  S.weight = face.range ? Math.max(face.range[0], Math.min(face.range[1], S.weight)) : 400;
+  layoutDirty = true; dirty = true; fontMsg.textContent = ''; refresh();
+}
+const fontMsg = h('div', { class: 'hint' }, '');
+async function loadInstalled() {
+  if (!window.queryLocalFonts) { fontMsg.textContent = 'This browser cannot list installed fonts (use Chrome or Edge). Upload font files instead.'; return; }
+  try {
+    const list = await window.queryLocalFonts();
+    for (const d of list) addFace(d.family, 'Installed', bufferFace(d.style, async () => (await d.blob()).arrayBuffer()));
+    fontMsg.textContent = `${new Set(list.map((d) => d.family)).size} installed families added.`; openList(true);
+  } catch (e) { fontMsg.textContent = 'Access to installed fonts was blocked. Allow it in the browser, or upload font files.'; }
+}
+const STYLE_WORD = /^(?:(?:extra|ultra|semi|demi)?(?:thin|hairline|light|regular|book|normal|medium|bold|black|heavy)|italic|oblique|variable|vf|\[.*\])+(?:italic|oblique)?$/i;
+function splitName(file) {
+  const parts = file.replace(/\.[^.]+$/, '').split(/[-_ ]+/), style = [];
+  while (parts.length > 1 && STYLE_WORD.test(parts[parts.length - 1])) style.unshift(parts.pop());
+  return { family: parts.join(' '), style: style.join(' ') || 'Regular' };
+}
+const fontFile = h('input', { type: 'file', accept: '.ttf,.otf,.woff,.woff2', multiple: '', hidden: true });
 fontFile.addEventListener('change', async () => {
-  const f = fontFile.files[0]; if (!f) return;
-  const name = 'Upload ' + f.name.replace(/\.[^.]+$/, '');
-  try { const ff = new FontFace(name, await f.arrayBuffer()); await ff.load(); document.fonts.add(ff); await useFont(name); fontMsg.textContent = ''; } catch (e) { fontMsg.textContent = 'That font file could not be read.'; }
+  let last = null;
+  for (const file of fontFile.files) {
+    const { family, style } = splitName(file.name);
+    addFace(family, 'Uploaded', bufferFace(style, () => file.arrayBuffer(), /variable|vf|\[/i.test(file.name))); last = { family, style };
+  }
   fontFile.value = '';
+  if (last) await pickFace(last.family, LIB.get(last.family).faces.findIndex((x) => x.label === last.style));
 });
-const fontPicker = h('div', { class: 'field' }, h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: loadInstalled }, 'Installed fonts'), h('button', { class: 'btn', onclick: () => fontFile.click() }, 'Upload font')), fontSel, fontFile, fontMsg);
+
+// searchable family list
+const search = h('input', { class: 'text-input', type: 'search', placeholder: 'Search fonts' });
+const listEl = h('div', { class: 'font-list' });
+const current = h('button', { class: 'font-current' });
+const drop = h('div', { class: 'font-drop', hidden: true }, search, listEl);
+function renderList() {
+  const q = search.value.trim().toLowerCase(), rows = []; let shown = 0, hidden = 0;
+  for (const group of ['Uploaded', 'Installed', 'Built in']) {
+    const fams = [...LIB].filter(([n, f]) => f.group === group && n.toLowerCase().includes(q)).sort((a, b) => a[0].localeCompare(b[0]));
+    if (!fams.length) continue;
+    rows.push(h('div', { class: 'font-group' }, group));
+    for (const [name, f] of fams) {
+      if (shown >= 150) { hidden++; continue; } shown++;
+      const preview = group === 'Uploaded' ? (f.faces[0].load().catch(() => {}), f.faces[0].css) : name;
+      rows.push(h('button', { class: `font-row${name === S.family ? ' active' : ''}`, onclick: () => { openList(false); pickFace(name); } },
+        h('span', { style: `font-family:"${preview}"` }, name), h('span', { class: 'font-count' }, f.faces.length > 1 ? `${f.faces.length} styles` : '')));
+    }
+  }
+  if (hidden) rows.push(h('div', { class: 'font-group' }, `${hidden} more, type to narrow`));
+  if (!rows.length) rows.push(h('div', { class: 'font-group' }, 'No font matches'));
+  listEl.replaceChildren(...rows);
+}
+function openList(on) { drop.hidden = !on; if (on) { renderList(); search.focus(); } }
+search.addEventListener('input', renderList);
+search.addEventListener('keydown', (e) => { if (e.key === 'Escape') openList(false); if (e.key === 'Enter') listEl.querySelector('.font-row')?.click(); });
+current.addEventListener('click', () => openList(drop.hidden));
+const styleSel = h('select', { class: 'text-input' });
+styleSel.addEventListener('change', () => pickFace(S.family, +styleSel.value));
+const styleField = h('div', { class: 'field' }, h('div', { class: 'field-row' }, h('div', { class: 'field-name' }, 'Style')), styleSel);
+const weightInput = h('input', { type: 'range', step: 1 }), weightVal = h('div', { class: 'field-value' });
+weightInput.addEventListener('input', () => set('weight', +weightInput.value, { layout: true }));
+const weightField = h('div', { class: 'field' }, h('div', { class: 'field-row' }, h('div', { class: 'field-name' }, 'Weight'), weightVal), weightInput);
+refreshers.push(() => {
+  const f = LIB.get(S.family); if (!f) return; const face = f.faces[S.face] || f.faces[0];
+  current.replaceChildren(h('span', {}, S.family), h('span', { class: 'font-count' }, 'Change'));
+  styleSel.replaceChildren(...f.faces.map((x, j) => h('option', { value: j }, x.label))); styleSel.value = String(S.face); styleField.hidden = f.faces.length < 2;
+  weightField.hidden = !face.range;
+  if (face.range) { weightInput.min = face.range[0]; weightInput.max = face.range[1]; weightInput.value = S.weight; weightVal.textContent = Math.round(S.weight); }
+});
+const textArea = h('textarea', { class: 'text-input', rows: 2, maxlength: 120 }); textArea.value = S.text;
+textArea.addEventListener('input', () => set('text', textArea.value, { layout: true }));
+const pick = (label, key, list) => chips(label, list.map(([value, l]) => ({ value, label: l })), (v) => S[key] === v, (v) => set(key, v, { layout: true }));
 const textBox = h('div', {},
-  (() => { const i = h('input', { class: 'text-input', type: 'text', value: S.text, maxlength: 24 }); i.addEventListener('input', () => set('text', i.value, { layout: true })); return h('div', { class: 'field' }, i); })(),
-  chips('Font', () => FONTS.map((f) => ({ value: f, label: f })), (v) => S.font === v,
-    async (v) => { S.font = v; try { await document.fonts.load(`80px "${v}"`); } catch (e) {} layoutDirty = true; dirty = true; refresh(); }),
-  fontPicker,
-  slider('Size', 'size', 160, 700, 1, fmt(0, 'px'), { layout: true }));
+  h('div', { class: 'field' }, textArea),
+  h('div', { class: 'field' }, h('div', { class: 'field-row' }, h('div', { class: 'field-name' }, 'Typeface')), current, drop),
+  styleField, weightField,
+  h('div', { class: 'field' }, h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: loadInstalled }, 'Installed fonts'), h('button', { class: 'btn', onclick: () => fontFile.click() }, 'Upload fonts')), fontFile, fontMsg),
+  slider('Size', 'size', 60, 900, 1, fmt(0, 'px'), { layout: true }),
+  h('details', { class: 'more' }, h('summary', {}, 'Spacing and transform'),
+  slider('Tracking', 'track', -0.15, 0.6, 0.005, (v) => `${Math.round(v * 1000)}`, { layout: true }),
+  slider('Line height', 'lineH', 0.6, 1.8, 0.01, fmt(2)),
+  pick('Alignment', 'align', [['left', 'Left'], ['center', 'Center'], ['right', 'Right']]),
+  pick('Case', 'textCase', [['none', 'As typed'], ['upper', 'Upper'], ['lower', 'Lower']]),
+  slider('Width', 'wide', 0.4, 2.2, 0.01, (v) => `${Math.round(v * 100)}%`),
+  slider('Slant', 'slant', -30, 30, 1, fmt(0, '°')),
+  slider('Rotation', 'textRot', -180, 180, 1, fmt(0, '°')),
+  pick('', 'textRot', [[0, 'Flat'], [-90, 'Vertical up'], [90, 'Vertical down']]),
+  slider('Position X', 'textX', -700, 700, 1, fmt(0, 'px')), slider('Position Y', 'textY', -400, 400, 1, fmt(0, 'px')),
+  h('div', { class: 'field' }, h('button', { class: 'btn', onclick: fitText }, 'Fit to frame'))));
 refreshers.push(() => { svgBox.hidden = S.source !== 'svg'; textBox.hidden = S.source !== 'text'; });
 
 const LOOKS = { mono: { ground: '#000000', ink: '#ffffff', flat3d: 0, warpAmt: 0 }, duotone: { flat3d: 0.8 }, gradient: {}, spectrum: { repeat: 2, bands: 1, flat3d: 0.7 } };
@@ -1210,7 +1321,8 @@ const genOn = () => S.look === 'duotone' || S.look === 'spectrum' || (S.look ===
 
 controls.append(
   section('Style', chips('', Object.keys(STYLES).map((k) => ({ value: k, label: k })), (v) => S.style === v, applyStyle)),
-  section('Source', chips('', [{ value: 'balls', label: 'Compose' }, { value: 'text', label: 'Text' }, { value: 'svg', label: 'SVG' }], (v) => S.source === v, setSource), composeBox, textBox, svgBox, showIf(meltBox, () => S.source !== 'balls')),
+  section('Source', chips('', [{ value: 'balls', label: 'Compose' }, { value: 'text', label: 'Text' }, { value: 'svg', label: 'SVG' }], (v) => S.source === v, setSource), composeBox, textBox, svgBox),
+  showIf(section('Deform', meltBox), () => S.source !== 'balls'),
   section('Motion',
     slider('Spread', 'spread', 0.5, 1.4, 0.01, fmt(2)), slider('Drift', 'drift', 0, 200, 1, fmt(0, 'px')),
     slider('Speed', 'speed', 0, 2, 0.01, fmt(2)), slider('Pointer blob', 'cursor', 0, 260, 1, fmt(0, 'px'))),
@@ -1273,6 +1385,27 @@ controls.append(
     showIf(h('div', { class: 'btn-row', style: 'margin-top:8px' }, h('button', { class: 'btn', onclick: downloadSVG }, 'SVG outline'), h('button', { class: 'btn', onclick: copySVG }, 'Copy SVG')), () => S.source === 'balls')),
 );
 
+// ---------- accordion: the blocks above grouped into topics, one open at a time ----------
+const TOPICS = { Style: ['Style'], Source: ['Source'], Deform: ['Deform'], Motion: ['Motion'], Shape: ['Goo', 'Shape depth'], Color: ['Look', 'Color', 'Intensity', 'Flow'],
+  Light: ['Light', 'Glow and shadow'], Finish: ['Outline', 'Grain'], Export: ['Export'] };
+const blocks = Object.fromEntries([...controls.children].map((el) => [el.querySelector('.section-label').textContent, el]));
+let openTopic = 'Source';
+try { openTopic = localStorage.getItem('metaball-topic') ?? openTopic; } catch (e) {}
+const topicItems = Object.entries(TOPICS).map(([name, parts]) => {
+  const body = h('div', { class: 'topic-body' }, ...parts.map((n) => blocks[n]));
+  const head = h('button', { class: 'topic-head', type: 'button' }, h('span', {}, name), h('span', { class: 'topic-mark' }));
+  const item = h('div', { class: 'topic' }, head, body);
+  if (parts.length === 1) body.querySelector('.section-label').hidden = true;
+  head.addEventListener('click', () => { openTopic = openTopic === name ? '' : name; try { localStorage.setItem('metaball-topic', openTopic); } catch (e) {} showTopics(); item.scrollIntoView({ block: 'nearest' }); });
+  refreshers.push(() => { item.hidden = parts.every((n) => blocks[n].hidden); });
+  return { name, item, head, body };
+});
+function showTopics() {
+  for (const t_ of topicItems) { const on = t_.name === openTopic; t_.body.hidden = !on; t_.head.setAttribute('aria-expanded', on); t_.item.classList.toggle('open', on); }
+}
+controls.replaceChildren(...topicItems.map((x) => x.item));
+showTopics();
+
 function exportPNG(scale) {
   const ow = canvas.width, oh = canvas.height;
   canvas.width = 1600 * scale; canvas.height = 900 * scale;
@@ -1286,11 +1419,11 @@ function exportPNG(scale) {
 
 $('pause').addEventListener('click', () => { playing = !playing; $('pause').textContent = playing ? 'Pause' : 'Play'; });
 $('replay').addEventListener('click', () => { t = 0; dirty = true; });
-document.addEventListener('keydown', (e) => { if (e.code === 'Space' && e.target.tagName !== 'INPUT') { e.preventDefault(); $('pause').click(); } });
+document.addEventListener('keydown', (e) => { if (e.code === 'Space' && !/INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName)) { e.preventDefault(); $('pause').click(); } });
 
 allocSim(); buildLut(); applyStyle('Aura');
 document.fonts.addEventListener('loadingdone', () => { layoutDirty = true; dirty = true; });
-document.fonts.load(`80px "${S.font}"`).catch(() => {}).finally(() => { layoutDirty = true; dirty = true; });
+document.fonts.load(`900 80px "${S.font}"`).catch(() => {}).finally(() => { layoutDirty = true; dirty = true; });
 requestAnimationFrame(loop);
 </script>
 </body>

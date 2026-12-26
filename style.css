@@ -92,3 +92,28 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; background: v
 
 .gl-error { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-dim); font-size: 14px; padding: 24px; text-align: center; }
 @media (max-width: 640px) { .stage { padding: 20px 16px; } }
+
+.font-current { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 10px 12px; background: var(--surface); border: 1px solid var(--border-strong); font: inherit; font-size: 16px; letter-spacing: inherit; color: var(--text); cursor: pointer; }
+.font-current:hover { border-color: var(--slate-950); }
+.font-drop { border: 1px solid var(--slate-950); border-top: none; }
+.font-drop .text-input { border: none; border-bottom: 1px solid var(--border); }
+.font-list { max-height: 280px; overflow-y: auto; }
+.font-group { padding: 10px 12px 4px; font-size: 12px; color: var(--text-dimmer); }
+.font-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; padding: 8px 12px; background: none; border: none; font: inherit; font-size: 18px; color: var(--text); text-align: left; cursor: pointer; }
+.font-row:hover { background: var(--slate-100); }
+.font-row.active { background: var(--slate-950); color: #fff; }
+.font-count { font-family: var(--font); font-size: 12px; color: var(--text-dimmer); white-space: nowrap; }
+details.more > summary { cursor: pointer; padding: 10px 0; font-size: 14px; color: var(--text); border-top: 1px solid var(--border); }
+details.more[open] > summary { margin-bottom: 12px; }
+
+/* accordion */
+.topic { border-bottom: 1px solid var(--border); }
+.topic:first-child { border-top: 1px solid var(--border); }
+.topic-head { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 14px 0; background: none; border: none; font: inherit; font-size: 20px; letter-spacing: -0.02em; color: var(--text); cursor: pointer; text-align: left; }
+.topic-head:hover { color: var(--slate-600); }
+.topic-mark::before { content: "+"; font-size: 18px; color: var(--text-dimmer); }
+.topic.open .topic-mark::before { content: "\2212"; }
+.topic-body { padding: 2px 0 20px; }
+.topic-body .section { margin: 0 0 20px; padding: 0; border: none; }
+.topic-body .section:last-child { margin-bottom: 0; }
+.topic-body .section-label { font-size: 13px; color: var(--text-dimmer); margin-bottom: 10px; letter-spacing: 0; }
