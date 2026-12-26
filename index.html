@@ -57,7 +57,7 @@ html, body { margin: 0; background: var(--bg); color: var(--text); font-family: 
 .section:last-child { border-bottom: none; margin-bottom: 0; }
 .section-label { font-size: 22px; font-weight: 400; letter-spacing: -0.02em; color: var(--text); margin-bottom: 14px; }
 .field { margin-bottom: 16px; }
-.field:last-child { margin-bottom: 0; }
+.section > .field:last-child { margin-bottom: 0; }
 .field-row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
 .field-name { font-size: 14px; color: var(--text-dim); }
 .field-value { font-size: 13px; color: var(--text-dimmer); font-variant-numeric: tabular-nums; }
@@ -134,6 +134,16 @@ details.more[open] > summary { margin-bottom: 12px; }
 .upload { border: 0; background: var(--slate-100); }
 .font-drop { border: 0; background: var(--slate-100); }
 .stage-actions .btn:not(.primary) { background-color: var(--slate-100); }
+
+/* breathing room */
+.field { margin-bottom: 24px; }
+.field-row { margin-bottom: 10px; }
+.section { margin-bottom: 32px; }
+.topic-head { padding: 18px 0; }
+.topic-body { padding: 4px 0 32px; }
+.panel { padding: 32px 32px 64px; }
+input[type="range"] { margin: 10px 0; }
+.from-saved { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--border); }
 </style>
 <style>
 .canvas-frame { aspect-ratio: 16 / 9; flex: none; min-height: 0; width: 100%; }
@@ -1606,6 +1616,81 @@ function showTopics() {
 controls.replaceChildren(...topicItems.map((x) => x.item));
 showTopics();
 
+// ---------- saved looks: a full snapshot, applied whole or one topic at a time ----------
+const words = (w) => w.split(' ');
+const PARTS = {
+  Source: words('source text family face weight size track lineH align textCase wide slant textRot textX textY fit pattern patType patScale patDot patFall patRot patSpin patBlend patX patY patCount patRings patRingsR patCols patRows patStagger patN patTilt balls blend newR'),
+  Deform: words('points fringe showHandles'),
+  Motion: words('spread drift speed cursor mFloat mPulse mOrbit mMagnet'),
+  Shape: words('gooBlur thr softEdge detail rough depth depthAuto depthFrac soft round'),
+  Color: words('style mat env tint look ground ink base outline palette ramp rampMode harmony hueShift chroma dirAmt dirAng whiteAmt bright contrast gain shift repeat bands warpAmt warpScale warpSpeed octaves'),
+  Light: words('flat3d lightAmt gloss shin rim rimPow rimCol shade relief lightAng bloom bloomSize shadow shadowDist'),
+  Finish: words('outlineOn outlineW grain grainSize grainLive'),
+};
+const copy = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
+const snapshot = () => Object.fromEntries(Object.values(PARTS).flat().filter((k) => S[k] !== undefined).map((k) => [k, copy(S[k])]));
+const BUILT_IN = [{ name: 'Dot grid', settings: { source: 'balls', pattern: true, patType: 'grid', patScale: 395, patCols: 7, patRows: 7, patStagger: false, patDot: 0.89, patFall: 0.6, patRot: 0, patSpin: 0, patBlend: 7, patX: 0, patY: 0,
+  mMagnet: true, mFloat: false, mPulse: false, mOrbit: false, points: [], style: 'Mono' } }];
+let saved = [];
+try { saved = JSON.parse(localStorage.getItem('metaball-looks') || '[]'); } catch (e) {}
+const looks = () => [...BUILT_IN, ...saved];
+const keep = () => { try { localStorage.setItem('metaball-looks', JSON.stringify(saved)); } catch (e) {} };
+function applySettings(set_, part) {
+  const want = part ? PARTS[part] : Object.values(PARTS).flat(), detail = S.detail;
+  if (set_.style && STYLES[set_.style] && want.includes('style') && (!part || set_.look === undefined)) applyStyle(set_.style);
+  for (const k of want) {
+    const v = set_[k]; if (v === undefined || k === 'family' || k === 'face') continue;
+    if (S[k] !== undefined && S[k] !== null && v !== null && typeof v !== typeof S[k]) continue;   // ignore values of the wrong kind
+    S[k] = copy(v);
+  }
+  if (want.includes('points')) { S.points = (Array.isArray(S.points) ? S.points : []).slice(0, 8).map((q) => ({ x: 800, y: 450, r: 260, type: 'melt', amt: 0.5, motion: 'still', speed: 1, seed: 1, ...q })); S.ptSel = S.points.length - 1; }
+  if (want.includes('family') && set_.family && LIB.has(set_.family)) pickFace(set_.family, LIB.get(set_.family).faces[set_.face] ? set_.face : 0);
+  if (!SIMS[S.detail]) S.detail = detail;
+  if (S.detail !== detail) allocSim();
+  if (S.source === 'svg' && !container) loadSVG(SAMPLES.Blobs, 'Blobs');
+  S.sel = -1; textArea.value = S.text; layoutDirty = true; refit(); buildLut(); dirty = true; refresh();
+}
+const toCode = (o) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const fromCode = (c) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(c.replace(/-/g, '+').replace(/_/g, '/')), (ch) => ch.charCodeAt(0))));
+function openLink() {
+  const m = location.hash.match(/^#s=([\w-]+)$/); if (!m) return;
+  try { applySettings(fromCode(m[1])); } catch (e) {}
+}
+const lookName = h('input', { class: 'text-input', type: 'text', placeholder: 'Name this look', maxlength: 40 });
+const lookList = h('div', { class: 'select-row' });
+const lookMsg = h('div', { class: 'hint' }, '');
+function saveLook() {
+  const name = lookName.value.trim() || `Look ${saved.length + 1}`;
+  saved = [...saved.filter((l) => l.name !== name), { name, settings: snapshot() }]; keep(); lookName.value = ''; lookMsg.textContent = `Saved “${name}” in this browser.`; lastLook = name; refresh();
+}
+let lastLook = '';
+const removeLook = () => { saved = saved.filter((l) => l.name !== lastLook); keep(); lookMsg.textContent = `Removed “${lastLook}”.`; lastLook = ''; refresh(); };
+async function copyLink() {
+  const url = `${location.origin}${location.pathname}#s=${toCode(snapshot())}`;
+  try { await navigator.clipboard.writeText(url); lookMsg.textContent = 'Link copied.'; } catch (e) { location.hash = url.split('#')[1]; lookMsg.textContent = 'The link is now in the address bar.'; }
+}
+const savedBody = h('div', { class: 'section' },
+  h('div', { class: 'field' }, lookList),
+  h('div', { class: 'field' }, lookName, h('div', { class: 'btn-row', style: 'margin-top:8px' }, h('button', { class: 'btn', onclick: saveLook }, 'Save look'), h('button', { class: 'btn', onclick: copyLink }, 'Copy link'))),
+  showIf(h('div', { class: 'field' }, h('button', { class: 'btn', onclick: removeLook }, 'Delete selected')), () => saved.some((l) => l.name === lastLook)),
+  lookMsg);
+refreshers.push(() => lookList.replaceChildren(...looks().map((l) => h('button', { class: `select-chip ${l.name === lastLook ? 'active' : ''}`, onclick: () => { lastLook = l.name; lookMsg.textContent = ''; applySettings(l.settings); } }, l.name))));
+{
+  const body = h('div', { class: 'topic-body' }, savedBody);
+  const head = h('button', { class: 'topic-head', type: 'button' }, h('span', {}, 'Saved'), h('span', { class: 'topic-mark' }));
+  const item = h('div', { class: 'topic' }, head, body);
+  head.addEventListener('click', () => { openTopic = openTopic === 'Saved' ? '' : 'Saved'; showTopics(); });
+  topicItems.unshift({ name: 'Saved', item, head, body }); controls.prepend(item); showTopics();
+}
+// inside each topic: take only that part from a saved look
+for (const x of topicItems) {
+  if (!PARTS[x.name]) continue;
+  const sel = h('select', { class: 'text-input' });
+  sel.addEventListener('change', () => { const l = looks()[+sel.value]; if (l) applySettings(l.settings, x.name); sel.value = ''; });
+  refreshers.push(() => sel.replaceChildren(h('option', { value: '' }, `Use ${x.name.toLowerCase()} from a saved look`), ...looks().map((l, i) => ({ l, i })).filter(({ l }) => PARTS[x.name].some((k) => l.settings[k] !== undefined)).map(({ l, i }) => h('option', { value: i }, l.name))));
+  x.body.append(h('div', { class: 'from-saved' }, sel));
+}
+
 function exportPNG(scale) {
   const ow = canvas.width, oh = canvas.height;
   canvas.width = 1600 * scale; canvas.height = 900 * scale;
@@ -1621,7 +1706,7 @@ $('pause').addEventListener('click', () => { playing = !playing; $('pause').text
 $('replay').addEventListener('click', () => { t = 0; dirty = true; });
 document.addEventListener('keydown', (e) => { if (e.code === 'Space' && !/INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName)) { e.preventDefault(); $('pause').click(); } });
 
-allocSim(); buildLut(); applyStyle('Aura');
+allocSim(); buildLut(); applyStyle('Aura'); openLink(); window.addEventListener('hashchange', openLink);
 document.fonts.addEventListener('loadingdone', () => { layoutDirty = true; dirty = true; });
 document.fonts.load(`900 80px "${S.font}"`).catch(() => {}).finally(() => { layoutDirty = true; dirty = true; });
 requestAnimationFrame(loop);

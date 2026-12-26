@@ -45,3 +45,11 @@ Detail sets the simulation width (800, 1200 or 1600). PNG export renders at 1x, 
 - Direction: a second ramp axis across the frame (the top to bottom color change in the Aura style).
 - Glow: the shaded body is blurred and spread outside the shape as a halo.
 - Soft edge: replaces the crisp mask edge with a fade.
+
+## MCP
+
+`mcp/server.mjs` is a small MCP server (Node, no dependencies). It lets an assistant list the settings and build a link that opens the tool with them.
+
+```bash
+claude mcp add metaball-effects -- node /path/to/metaball-effects/mcp/server.mjs
+```
