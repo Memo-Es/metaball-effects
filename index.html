@@ -165,6 +165,7 @@ input[type="range"] { margin: 10px 0; }
     <div class="stage-actions">
       <button class="btn primary" id="replay"><span class="dot"></span> Restart</button>
       <div class="progress-rail"><div class="progress-fill" id="progress"></div></div>
+      <button class="btn" id="keep">Save look</button>
       <button class="btn" id="pause" title="Space">Pause</button>
     </div>
   </div>
@@ -1916,6 +1917,11 @@ function exportPNG(scale) {
   canvas.width = ow; canvas.height = oh; dirty = true;
 }
 
+$('keep').addEventListener('click', () => {      // the same save as in the Saved section, reachable from anywhere
+  saveLook(); $('keep').textContent = `Saved as ${lastLook}`;
+  clearTimeout(keepTimer); keepTimer = setTimeout(() => { $('keep').textContent = 'Save look'; }, 2500);
+});
+let keepTimer = 0;
 $('pause').addEventListener('click', () => { playing = !playing; $('pause').textContent = playing ? 'Pause' : 'Play'; });
 $('replay').addEventListener('click', () => { t = 0; dirty = true; });
 document.addEventListener('keydown', (e) => { if (e.code === 'Space' && !/INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName)) { e.preventDefault(); $('pause').click(); } });
