@@ -269,82 +269,10 @@ const LOOKS = {
   Blocks: { env: night, bg: new THREE.Color('#000000'), extrude: true, tilt: [0.5, -0.55], mat: () => blocksMat() },
   Glow: { env: night, bg: glowBackdrop(), mat: () => glowMat() },
   Liquid: { env: night, bg: new THREE.Color('#030303'), mat: () => liquidMat() },
-  Dive: { env: night, bg: new THREE.Color('#a2dded'), dive: true },
   Particles: { env: night, bg: new THREE.Color('#030306'), particles: true },
 };
 
 const uniforms = { uTime: { value: 0 }, uSize: { value: 1 }, uAmp: { value: 1 } };
-const dive = { uP: { value: 0 }, uYO: { value: 0 }, uT: { value: 0 }, uMine: { value: 0 }, uShape: { value: new THREE.Vector4() }, uYaw: { value: 0 }, uPitch: { value: 0.2 }, uAspect: { value: 1 } };
-function divePhase(time, fall) {
-  const T = (time + 2) % 9, ease = (a, b) => { const x = Math.min(Math.max((T - a) / (b - a), 0), 1); return x * x * (3 - 2 * x); };
-  return { p: ease(3.4, 5.4) - ease(6.6, 8.2), yo: -fall * (1 - ease(0.2, 2.6)) - fall * ease(7.4, 9) + 6 * Math.sin(time * 4), t: (T * 6.283) / 9 };
-}
-function diveScene() {     // the drop and the sea, traced on a full screen quad
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms: dive, depthTest: false, depthWrite: false,
-    vertexShader: `varying vec2 vUv; void main(){ vUv = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
-    fragmentShader: `
-uniform float uP, uYO, uT; uniform int uMine; uniform vec4 uShape;   // uShape: top, bottom, centre x, half width
-vec3 hx(int h){ return vec3((h >> 16) & 255, (h >> 8) & 255, h & 255) / 255.0; }
-float grain(vec2 f){ return (fract(sin(dot(f, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.018; }
-// a drop (uP = 0) that rounds into a capsule (uP = 1), in units of a 1280 tall frame, y down
-vec3 ball(int i){ float t = float(i) / 11.0; return vec3(0.0, mix(500.0 + 372.0 * t, 520.0 + 240.0 * t, uP) + uYO, mix(10.0 + 180.0 * pow(t, 1.25), 218.0, uP)); }
-float topY(){ return uMine == 1 ? uShape.x + uYO : ball(0).y - ball(0).z; }
-float botY(){ return uMine == 1 ? uShape.y + uYO : ball(11).y + ball(11).z; }
-float restLevel(){ float hgt = uShape.y - uShape.x;
-  return uMine == 1 ? mix(uShape.y - hgt * 0.22, uShape.x + hgt * 0.5, uP) : mix(872.0, 640.0, uP); }
-uniform float uYaw, uPitch, uAspect; varying vec2 vUv;
-float Y(float py){ return (872.0 - py) / 200.0; }
-float obj(vec3 q){ float md = 1e5, d[12]; for (int i = 0; i < 12; i++) { vec3 b = ball(i); d[i] = length(q - vec3(0.0, Y(b.y), 0.0)) - b.z / 200.0; md = min(md, d[i]); }
-  float s = 0.0; for (int i = 0; i < 12; i++) s += exp(-(d[i] - md) / 0.06); return md - 0.048 * log(s); }
-float surf(vec3 q){ float x = length(q.xz) * 200.0, l = restLevel();
-  float push = max(botY() + 28.0 - l, 0.0) * (1.0 - uP), dome = max(l - topY() + 10.0, 0.0) * uP;
-  return Y(l + push * exp(-pow(x / 215.0, 2.6)) - dome * exp(-pow(x / 258.0, 6.0)) + 4.0 * sin(x * 0.016 - uT * 2.0) * smoothstep(120.0, 330.0, x) * (1.0 - smoothstep(500.0, 900.0, x))); }
-float core(vec3 q){ return length(q - vec3(0.0, clamp(q.y, Y(815.0 + uYO), Y(500.0 + uYO)), 0.0)); }
-vec3 emit(vec3 ro, vec3 rd, float t, float sub){
-  vec3 q = ro + rd * t; vec2 e = vec2(0.004, 0.0); vec3 n = normalize(vec3(obj(q + e.xyy) - obj(q - e.xyy), obj(q + e.yxy) - obj(q - e.yxy), obj(q + e.yyx) - obj(q - e.yyx)));
-  float f = 1.0 - abs(dot(n, rd));
-  vec3 sa = vec3(0.0, Y(815.0 + uYO), 0.0), sv = vec3(0.0, Y(500.0 + uYO) - Y(815.0 + uYO), 0.0), w = ro - sa;
-  float bb = dot(rd, sv), cc = dot(sv, sv), dd = dot(rd, w), ee = dot(sv, w), sc = clamp((ee - bb * dd) / max(cc - bb * bb, 1e-4), 0.0, 1.0), best = core(ro + rd * max(bb * sc - dd, 0.0));
-  float hgt = q.y - Y(872.0 + uYO);
-  vec3 hot = mix(hx(0x750c2e), hx(0xd12222), smoothstep(-0.9, -0.1, hgt)); hot = mix(hot, hx(0xef5327), smoothstep(-0.1, 0.5, hgt));
-  hot = mix(hot, hx(0xc070d0), smoothstep(0.45, 0.95, f)); hot = mix(hot, hx(0xf0722e), exp(-best * best / 0.025)); hot = mix(hot, hx(0xf89030), exp(-best * best / 0.002));
-  vec3 cool = mix(hx(0xe2443e), hx(0x8069d6), smoothstep(-0.2, 0.9, hgt)); cool = mix(cool, hx(0x92c1c5), smoothstep(0.5, 0.95, f));
-  cool = mix(cool, hx(0xba7cdb), exp(-best * best / 0.14)); cool = mix(cool, hx(0xedb6a5), exp(-best * best / 0.035)); cool = mix(cool, hx(0xeeb996), exp(-best * best / 0.004));
-  return mix(hot, cool, sub); }
-vec3 sky(vec3 rd, float near){ float e = max(near, 0.0);
-  vec3 c = hx(0xb06ad8); c = mix(c, hx(0x7c6cce), smoothstep(0.02, 0.35, e)); c = mix(c, hx(0x83b7cb), smoothstep(0.3, 0.95, e)); c = mix(c, hx(0xa2dded), smoothstep(0.95, 2.15, e));
-  return mix(c, hx(0x5f7ac0), uP * smoothstep(0.15, 0.55, abs(rd.y) + abs(rd.x) * 0.6)); }
-void main(){
-  vec2 uv = vUv;
-  vec3 tgt = vec3(0.0, Y(690.0), 0.0), ro = tgt + 9.0 * vec3(sin(uYaw) * cos(uPitch), sin(uPitch), cos(uYaw) * cos(uPitch));
-  vec3 f = normalize(tgt - ro), r = normalize(cross(f, vec3(0.0, 1.0, 0.0))), u = cross(r, f);
-  float fit = max(1.0, 0.56 / uAspect);
-  vec3 rd = normalize(f * 9.0 + (r * uv.x * uAspect + u * uv.y) * 3.2 * fit);
-  float t = 3.0, near = 1e5; int hit = 0;
-  for (int i = 0; i < 220; i++) {
-    vec3 q = ro + rd * t; float od = obj(q), wd = q.y - surf(q); near = min(near, od);
-    if (od < 0.003) { hit = 1; break; }
-    if (wd < 0.0) { float lo = t - 0.08, hi = t; for (int k = 0; k < 9; k++) { float m = 0.5 * (lo + hi); vec3 s = ro + rd * m; if (s.y < surf(s)) hi = m; else lo = m; } t = hi; hit = 2; break; }
-    t += clamp(min(od, wd * 0.3), 0.008, 0.08); if (t > 18.0) break; }
-  float sub = smoothstep(0.1, 0.9, uP); vec3 c;
-  if (hit == 1) c = emit(ro, rd, t, sub * 0.5);
-  else if (hit == 0) c = sky(rd, near);
-  else {
-    vec3 q = ro + rd * t; vec2 e = vec2(0.02, 0.0);
-    vec3 n = normalize(vec3(surf(q - e.xyy) - surf(q + e.xyy), 2.0 * e.x, surf(q - e.yyx) - surf(q + e.yyx)));
-    float fr = pow(1.0 - max(dot(n, -rd), 0.0), 3.0), rad = length(q.xz), lvl = Y(restLevel());
-    c = mix(hx(0x7a1c3c), hx(0x58142f), smoothstep(0.2, 1.6, rad)); c = mix(c, hx(0x6b2349), smoothstep(2.0, 4.0, rad));
-    c = mix(c, hx(0x8fc4d4), fr * mix(0.55, 0.25, uP));
-    float th = 0.01; bool found = false; for (int i = 0; i < 48; i++) { float od = obj(q + rd * th); if (od < 0.004) { found = true; break; } th += max(od, 0.012); if (th > 5.0) break; }
-    if (found) c = mix(c, emit(q, rd, th, sub), exp(-th * mix(0.55, 0.05, uP)));
-    else { float glow = 1e5; for (int i = 0; i < 12; i++) glow = min(glow, obj(q + rd * float(i) * 0.2)); c += hx(0x9a1420) * exp(-max(glow, 0.0) * 3.0) * 0.7; }
-    float bent = surf(q) - lvl;
-    c = mix(c, hx(0x8fc4d4), (1.0 - uP) * smoothstep(0.02, 0.22, -bent) * exp(-pow((rad - 1.12) / 0.16, 2.0)));
-    c = mix(c, sky(rd, near), smoothstep(3.0, 9.0, rad) * 0.85); }
-  gl_FragColor = vec4(c + grain(gl_FragCoord.xy), 1.0);
-}` }));
-  mesh.frustumCulled = false; return mesh;
-}
 function particles(geo) {
   const src = geo.attributes.position, nor = geo.attributes.normal, index = geo.index.array, tris = index.length / 3, area = new Float32Array(tris);
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(); let total = 0;
@@ -384,9 +312,8 @@ function rebuild(shape = true) {
   if (object) { root.remove(object); if (object.geometry !== geometry) object.geometry.dispose(); object.material.dispose(); }
   const look = LOOKS[S.look];
   scene.background = look.bg; scene.environment = look.env;
-  object = look.dive ? diveScene() : look.particles ? particles(geometry) : new THREE.Mesh(geometry, look.mat());
+  object = look.particles ? particles(geometry) : new THREE.Mesh(geometry, look.mat());
   root.add(object);
-  renderer.setPixelRatio(look.dive ? 0.85 : Math.min(window.devicePixelRatio || 1, 2)); size();   // the traced scene is heavy per pixel
 }
 
 function size() {
@@ -407,8 +334,6 @@ function frame(now) {
   uniforms.uTime.value = time; uniforms.uAmp.value = 0.3 + S.motion * 0.7;
   const tilt = LOOKS[S.look].tilt || [0, 0];
   root.rotation.set(tilt[0] + pitch + Math.sin(time * 0.31) * 0.1, tilt[1] + yaw + Math.sin(time * 0.45) * 0.32, 0);
-  if (LOOKS[S.look].dive) { const ph = divePhase(time, 430); dive.uP.value = ph.p; dive.uYO.value = ph.yo; dive.uT.value = ph.t;
-    dive.uYaw.value = yaw + 0.35 * Math.sin(time * 0.5); dive.uPitch.value = Math.max(0.05, Math.min(0.9, 0.2 + pitch)); dive.uAspect.value = camera.aspect; }
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
