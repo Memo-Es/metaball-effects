@@ -444,6 +444,21 @@ float heightAt(vec2 uv){
   float c = sqrt(max(1.0 - (1.0 - t) * (1.0 - t), 0.0));
   return mix(t, c, uRound) * uDepthPx;
 }
+#define STOP(c, a, b, v) c = mix(c, v, smoothstep(a, b, x))
+vec3 hex(int h){ return vec3((h >> 16) & 255, (h >> 8) & 255, h & 255) / 255.0; }
+// ramps read off the reference pictures
+vec3 ringRamp(float x){ vec3 c = hex(0xff4600); STOP(c,0.02,0.13,hex(0xff7a00)); STOP(c,0.14,0.30,hex(0xffa30f)); STOP(c,0.30,0.47,hex(0xe4b56e));
+  STOP(c,0.44,0.62,hex(0x93b39b)); STOP(c,0.62,0.78,hex(0x5b8076)); STOP(c,0.76,0.90,hex(0x17302f)); STOP(c,0.90,1.0,hex(0x0d2024)); return c; }
+vec3 filmRamp(float v){ float x = fract(v); vec3 c = hex(0xffb3c6); STOP(c,0.06,0.18,hex(0xff4fd8)); STOP(c,0.20,0.29,hex(0xc000d8)); STOP(c,0.30,0.37,hex(0x2208e0));
+  STOP(c,0.39,0.48,hex(0x10a8ff)); STOP(c,0.50,0.60,hex(0x9be8e0)); STOP(c,0.62,0.70,hex(0xd4e58a)); STOP(c,0.72,0.79,hex(0xffa46a)); STOP(c,0.81,0.86,hex(0xff2a6a));
+  STOP(c,0.88,1.0,hex(0xffb3c6)); return c; }
+vec3 oilRamp(float v){ float x = fract(v); vec3 c = hex(0x0b0201); STOP(c,0.22,0.34,hex(0x3a0300)); STOP(c,0.38,0.45,hex(0xff1a00)); STOP(c,0.47,0.55,hex(0xffc2a0));
+  STOP(c,0.58,0.66,hex(0xf2e4da)); STOP(c,0.68,0.73,hex(0x3f7dff)); STOP(c,0.73,0.77,hex(0x1a1c9a)); STOP(c,0.78,0.82,hex(0xff2500)); STOP(c,0.84,0.95,hex(0x0b0201)); return c; }
+vec3 glassRamp(float x){ vec3 c = hex(0x000000); STOP(c,0.02,0.13,hex(0x2410b0)); STOP(c,0.13,0.24,hex(0x8a6cff)); STOP(c,0.24,0.36,hex(0xffaede)); STOP(c,0.38,0.52,hex(0xff8a12));
+  STOP(c,0.53,0.66,hex(0xf81400)); STOP(c,0.66,0.76,hex(0xc4004c)); STOP(c,0.74,0.84,hex(0xff86c8)); STOP(c,0.86,0.93,hex(0x3c129a)); STOP(c,0.93,1.0,hex(0x07000f)); return c; }
+vec3 flowRamp(float x){ vec3 c = hex(0xff7a18); STOP(c,0.06,0.20,hex(0xff2d52)); STOP(c,0.22,0.34,hex(0xff9406)); STOP(c,0.34,0.46,hex(0xff4a50)); STOP(c,0.46,0.62,hex(0x12aebc));
+  STOP(c,0.62,0.76,hex(0x3dbab6)); STOP(c,0.74,0.88,hex(0xffb87a)); STOP(c,0.88,1.0,hex(0xffd88c)); return c; }
+float hash12(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 
 void main(){
@@ -517,6 +532,46 @@ void main(){
       vec3 irid = 0.62 + 0.38 * cos(6.28318 * (film + vec3(0.0, 0.33, 0.67)));
       vec3 e1 = studio(R + vec3(q * 0.3, 0.0));
       col = mix(irid, base, uTint) * (0.78 + 0.34 * e1) * uLight + studio(R) * fres * uEnv + uGloss * spec * 0.6;
+    } else if (uMat == 4) {     // ring: hot rim, cool core, grainy dissolve into a hollow centre
+      float k = clamp(dot(n.xy, L.xy) * 2.2, -1.0, 1.0);
+      float wdt = mix(0.38, 0.92, 0.5 - 0.5 * k) + 0.03 * snoise(uv * 3.0 + tt * 0.2);
+      float e1 = t / wdt;
+      float grit = hash12(gl_FragCoord.xy) - 0.5;
+      float ee = e1 + grit * 0.34 * smoothstep(0.66, 0.98, e1);
+      col = ringRamp(clamp(ee, 0.0, 1.0));
+      col = mix(col, uGround, smoothstep(0.985, 1.015, ee));
+    } else if (uMat == 5) {     // film: soap bubble bands that crowd toward the edges
+      vec2 pa = uv * vec2(uAspect, 1.0);
+      float lf = snoise(pa * 0.8 + vec2(tt * 0.12, 0.0));
+      float ph = dot(pa, vec2(0.62, 1.05)) * 0.52 + 0.42 * pow(1.0 - t, 4.0) + 0.09 * lf + n.x * 0.10 - tt * 0.07;
+      col = filmRamp(ph);
+      col = mix(col, vec3(1.0, 0.96, 0.98), smoothstep(0.45, 1.0, dot(n.xy, L.xy) * 1.5) * 0.5);
+      col *= 0.45 + 0.55 * smoothstep(-0.75, 0.15, dot(n.xy, L.xy));
+      float edge = 1.0 - smoothstep(0.5, 3.5, inPx);
+      col = mix(col, filmRamp(ph * 3.0 + 0.3) * 1.15, edge);
+    } else if (uMat == 6) {     // oil: black lacquer carrying long red, white and blue reflections
+      vec2 pa = uv * vec2(uAspect, 1.0);
+      float lf = snoise(pa * 0.9 + vec2(0.0, tt * 0.14));
+      float ph = dot(pa, vec2(0.55, 0.95)) * 0.42 + n.x * 0.22 + n.y * 0.34 + 0.11 * lf - tt * 0.06 + 0.12;
+      float dsp = 0.006 + 0.03 * (1.0 - n.z);
+      col = vec3(oilRamp(ph + dsp).r, oilRamp(ph).g, oilRamp(ph - dsp).b);
+      float gold = smoothstep(0.55, 0.95, -n.y + 0.2 * q.x);
+      col = mix(col, 0.65 + 0.35 * cos(6.28318 * (inPx * 0.03 + vec3(0.0, 0.25, 0.55))), gold * (1.0 - smoothstep(0.1, 0.55, t)) * 0.85);
+      col += (0.55 + 0.45 * cos(6.28318 * (uv.x * 2.0 + vec3(0.0, 0.33, 0.67)))) * (1.0 - smoothstep(0.5, 3.0, inPx)) * 0.55;
+    } else if (uMat == 7) {     // glass: one smooth sweep of color, black at both ends, a hairline rim
+      vec2 pa = uv * vec2(uAspect, 1.0);
+      float g = 0.5 + dot(n.xy, vec2(-0.55, 0.6)) * 0.28 + (pa.y - 0.5) * 0.78 + (pa.x - 0.5 * uAspect) * 0.30 + 0.035 * snoise(pa * 0.9 + tt * 0.1) + 0.05 * sin(tt * 2.0);
+      col = glassRamp(clamp(g, 0.0, 1.0));
+      float line = 1.0 - smoothstep(0.4, 2.6, inPx);
+      col = mix(col, mix(vec3(1.0, 0.93, 0.9), vec3(1.0, 0.45, 0.2), smoothstep(0.3, 0.8, uv.y)), line * (0.35 + 0.65 * smoothstep(-0.2, 0.6, dot(n.xy, L.xy) + 0.3)));
+    } else if (uMat == 8) {     // flow: a warm and teal current that bends through the whole shape
+      vec2 pa = uv * vec2(uAspect, 1.0);
+      float bend = 0.15 * sin(pa.x * 3.6 + tt * 1.4) + 0.05 * snoise(pa * 1.1 + tt * 0.1);
+      col = flowRamp(clamp((uv.y - 0.5) * 1.75 + 0.45 + bend, 0.0, 1.0));
+      float lane = uv.x - 0.5 - 0.13 * sin(uv.y * 5.0 + tt);
+      col = mix(col, hex(0xffa010), exp(-lane * lane / 0.004) * 0.85);
+      col = mix(col, hex(0xff2d52), exp(-pow(lane + 0.09, 2.0) / 0.006) * 0.55);
+      col = mix(col, hex(0xffd9a0), (1.0 - smoothstep(0.4, 3.0, inPx)) * smoothstep(0.0, 0.5, -n.y));
     } else if (uEnv > 0.0) {    // lacquer: softbox reflections over the classic shading
       vec3 ev = studio(R);
       float win = smoothstep(0.75, 1.25, ev.g);
@@ -531,6 +586,19 @@ void main(){
   vec3 bg = mix(uGround, halo, clamp(gl.a * uBloom, 0.0, 1.0));
   float shm = bicubic(uM, uv - uShadowOff).r;
   bg = mix(bg, uGround * vec3(0.66, 0.62, 0.6), smoothstep(uThr - 0.18, uThr + 0.22, shm) * uShadow);
+  if (uMat == 4) bg = uGround;
+  if (uMat >= 5) {
+    bg = uGround;
+    if (uMat == 5) {            // a second, soft colored body behind the film
+      float g2 = texture(uG, uv - vec2(0.035, 0.075)).a;
+      bg += mix(hex(0xff0038), hex(0x2a10a8), smoothstep(0.55, 0.85, uv.x)) * smoothstep(0.02, 0.5, g2) * 0.85;
+    } else if (uMat == 6) bg += hex(0x2a0300) * clamp(gl.a * 0.7, 0.0, 1.0);
+    else if (uMat == 7) bg += hex(0x3a0a50) * clamp(gl.a * 0.55, 0.0, 1.0);
+    else {
+      bg = mix(bg, hex(0x10304c), clamp(gl.a * 1.5, 0.0, 1.0));
+      bg = mix(bg, hex(0x7a2a30), smoothstep(0.35, 0.95, gl.a));
+    }
+  }
   if (uSmearOn == 1) bg = mix(bg, mix(uFringe, uFringe * 0.12, smoothstep(0.35, 0.95, sm.r)), smoothstep(0.0, 0.8, sm.r) * sm.g);
   col = mix(bg, col, alpha);
   col = mix(col, uOutlineCol, ring);
@@ -578,7 +646,7 @@ const rc = document.createElement('canvas').getContext('2d', { willReadFrequentl
 function allocSim() {
   SW = SIMS[S.detail]; SH = Math.round(SW * H / W);
   if (T) { for (const k in T) { gl.deleteTexture(T[k].tex); gl.deleteFramebuffer(T[k].fbo); } gl.deleteTexture(srcTex); }
-  T = { tmp: makeTarget(SW, SH), mask: makeTarget(SW, SH), ja: makeTarget(SW, SH), jb: makeTarget(SW, SH), sd: makeTarget(SW, SH), field: makeTarget(SW, SH), body: makeTarget(SW, SH), glow: makeTarget(SW, SH), warp: makeTarget(SW, SH), smear: makeTarget(SW, SH), maxT: makeMaxTarget() };
+  T = { tmp: makeTarget(SW, SH), mask: makeTarget(SW, SH), ja: makeTarget(SW, SH), jb: makeTarget(SW, SH), sd: makeTarget(SW, SH), field: makeTarget(SW, SH), body: makeTarget(SW, SH), glow: makeTarget(SW, SH), warp: makeTarget(SW, SH), smear: makeTarget(SW, SH), balls: makeTarget(SW, SH), maxT: makeMaxTarget() };
   // the JFA ping-pong must not interpolate
   for (const k of ['ja', 'jb']) { gl.bindTexture(gl.TEXTURE_2D, T[k].tex); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); }
   srcTex = makeTex(SW, SH, 'u');
@@ -794,11 +862,11 @@ function sizeCanvas() {
 }
 function render() {
   const k = SW / W;
-  if (S.source === 'balls') renderBalls(k);
+  if (S.source === 'balls' && !S.points.length) renderBalls(k);
   else {
-    raster();
-    // 1. blur the source into a soft mask, the goo
-    deform(k);
+    // 1. draw the source, then deform it and blur it into a soft mask, the goo
+    if (S.source === 'balls') { renderBalls(k, T.balls); deform(k, T.balls.tex, 2); }   // balls already fuse, so hardly any blur
+    else { raster(); deform(k, srcTex, S.gooBlur); }
     // 2. jump flooding on the thresholded body, two seed sets at once
     pass(JFA_INIT, T.ja, () => { bindTex(JFA_INIT, 0, 'uM', T.mask.tex); setU(JFA_INIT, 'uThr', S.thr); });
     let a = T.ja, b = T.jb;
@@ -839,7 +907,7 @@ function finalUniforms(F, rw, rh) {
   setU(F, 'uGrain', S.grain); setU(F, 'uGrainSize', Math.max(1, S.grainSize * (rw / 1600)));
   setU(F, 'uGround', hex3(S.ground)); setU(F, 'uOutlineCol', hex3(S.outline)); setU(F, 'uRimCol', hex3(S.rimCol));
   setU(F, 'uFlat', S.flat3d); setU(F, 'uLight', S.lightAmt); setU(F, 'uBloom', S.bloom); setU(F, 'uSoftPx', S.softEdge * k);
-  bindTex(F, 5, 'uSm', T.smear.tex); setI(F, 'uSmearOn', S.source !== 'balls' && S.points.some((q) => q.type === 'smear') ? 1 : 0); setU(F, 'uFringe', hex3(S.fringe));
+  bindTex(F, 5, 'uSm', T.smear.tex); setI(F, 'uSmearOn', S.points.some((q) => q.type === 'smear') ? 1 : 0); setU(F, 'uFringe', hex3(S.fringe));
   setI(F, 'uMat', S.mat); setU(F, 'uEnv', S.env); setU(F, 'uTint', S.tint);
   setU(F, 'uShadow', S.shadow); setU(F, 'uShadowOff', [S.shadowDist * 0.55 / W, S.shadowDist * 0.83 / H]);
   setU(F, 'uDirAmt', S.dirAmt); setU(F, 'uDirAng', S.dirAng); setU(F, 'uContrast', S.contrast);
@@ -941,32 +1009,33 @@ function ptUpload(pr, list, k) {
   ptBuf.fill(0); list.forEach((q, i) => { ptBuf.set([q.x * k, q.y * k, q.r * k, q.amt], i * 4); ptTy[i] = PT_TYPES[q.type]; });
   gl.uniform4fv(uni(pr, 'uP[0]'), ptBuf); setI(pr, 'uN', list.length);
 }
-function deform(k) {
-  const pts = S.points.map(ptState); let src = srcTex;
+function deform(k, input, goo) {
+  const pts = S.points.map(ptState); let src = input;
   const warp = pts.filter((q) => q.type === 'attract' || q.type === 'bulge' || q.type === 'twirl' || q.type === 'ripple');
   if (warp.length) {
-    pass(WARP, T.warp, () => { bindTex(WARP, 0, 'uS', srcTex); ptUpload(WARP, warp, k); gl.uniform1iv(uni(WARP, 'uTy[0]'), ptTy); setU(WARP, 'uTime', t * S.speed * 2); });
+    pass(WARP, T.warp, () => { bindTex(WARP, 0, 'uS', input); ptUpload(WARP, warp, k); gl.uniform1iv(uni(WARP, 'uTy[0]'), ptTy); setU(WARP, 'uTime', t * S.speed * 2); });
     src = T.warp.tex;
   }
   const melt = pts.filter((q) => q.type === 'melt'), smear = pts.filter((q) => q.type === 'smear');
   if (melt.length) {
     const amt = Math.max(...melt.map((q) => q.amt));
-    blur(src, T.glow, S.gooBlur * k); blur(src, T.field, (S.gooBlur + amt * 120) * k);
+    blur(src, T.glow, goo * k); blur(src, T.field, (goo + amt * 120) * k);
     pass(MELT, T.mask, () => { bindTex(MELT, 0, 'uA', T.glow.tex); bindTex(MELT, 1, 'uB', T.field.tex); ptUpload(MELT, melt, k); });
-  } else blur(src, T.mask, S.gooBlur * k);
+  } else blur(src, T.mask, goo * k);
   if (smear.length) {
     const amt = Math.max(...smear.map((q) => q.amt));
     blur(src, T.field, (6 + amt * 30) * k);
     pass(SMEAR, T.smear, () => { bindTex(SMEAR, 0, 'uB', T.field.tex); ptUpload(SMEAR, smear, k); });
   }
 }
-function renderBalls(k) {
-  const eb = effBalls(); ballBuf.fill(0); ballE.fill(1);
+function renderBalls(k, coverage) {
+  const eb = effBalls();
+  for (const q of S.points) if (q.type === 'drop' && eb.length < 128) { const d = ptState(q); eb.push({ x: d.x, y: d.y, r: d.r * (0.1 + 0.3 * d.amt) }); } ballBuf.fill(0); ballE.fill(1);
   eb.forEach((b, i) => { ballBuf[i * 3] = b.x * k; ballBuf[i * 3 + 1] = b.y * k; ballBuf[i * 3 + 2] = (b.hole ? -b.r : b.r) * k; ballE[i * 2] = b.k || 1; ballE[i * 2 + 1] = b.rot || 0; });
-  for (const mode of [0, 1]) {
-    pass(BALLSDF, mode ? T.mask : T.sd, () => {
+  for (const mode of coverage ? [1] : [0, 1]) {
+    pass(BALLSDF, coverage || (mode ? T.mask : T.sd), () => {
       gl.uniform3fv(uni(BALLSDF, 'uBalls'), ballBuf); gl.uniform2fv(uni(BALLSDF, 'uE'), ballE); setI(BALLSDF, 'uNB', eb.length); setI(BALLSDF, 'uMode', mode);
-      setU(BALLSDF, 'uK', curBlend() * k); setU(BALLSDF, 'uThr', S.thr); setU(BALLSDF, 'uSlope', 0.025);
+      setU(BALLSDF, 'uK', curBlend() * k); setU(BALLSDF, 'uThr', S.thr); setU(BALLSDF, 'uSlope', coverage ? 0.6 : 0.025);
     });
   }
 }
@@ -1059,7 +1128,7 @@ function loop(now) {
   if (Math.abs(target - cr) > 0.05) { cr += (target - cr) * 0.15; dirty = true; }
   sizeCanvas();
   if (playing || dirty || (pointer && S.cursor)) { render(); dirty = false; frame++; }
-  if (playing && S.showHandles && S.source !== 'balls' && S.points.some((q) => q.motion !== 'still')) drawOverlay();
+  if (playing && S.showHandles && S.points.some((q) => q.motion !== 'still')) drawOverlay();
   $('progress').style.width = ((t % 12) / 12 * 100) + '%';
   requestAnimationFrame(loop);
 }
@@ -1138,18 +1207,17 @@ frameEl.appendChild(ov);
 function drawOverlay() {
   ov.replaceChildren(); ov.style.pointerEvents = S.source === 'balls' && !S.pattern ? 'auto' : 'none';
   const mk = (tag, a) => { const n = document.createElementNS(NS, tag); for (const k in a) n.setAttribute(k, a[k]); ov.appendChild(n); return n; };
-  if (S.source !== 'balls' && S.showHandles) S.points.forEach((q, i) => {
-    const d = ptState(q), on = i === S.ptSel;
-    mk('circle', { cx: d.x, cy: d.y, r: d.r, fill: 'none', stroke: '#fff', 'stroke-width': on ? 1.6 : 1, 'stroke-opacity': on ? 0.8 : 0.35, 'stroke-dasharray': '6 6' });
-    const c1 = mk('circle', { cx: d.x, cy: d.y, r: on ? 13 : 9, fill: '#fff', 'fill-opacity': on ? 1 : 0.6, style: 'pointer-events:all;cursor:move' }); c1.dataset.h = 'pc'; c1.dataset.i = i;
-    if (on) { const c2 = mk('circle', { cx: d.x + d.r * 0.7071, cy: d.y + d.r * 0.7071, r: 9, fill: '#fff', style: 'pointer-events:all;cursor:nwse-resize' }); c2.dataset.h = 'pr'; c2.dataset.i = i; }
-  });
-  if (S.source !== 'balls' || !S.showHandles || S.pattern) return;
-  S.balls.forEach((b, i) => {
+  if (S.source === 'balls' && S.showHandles && !S.pattern) S.balls.forEach((b, i) => {
     const on = i === S.sel;
     mk('circle', { cx: b.x, cy: b.y, r: b.r, fill: 'none', stroke: '#fff', 'stroke-width': on ? 2.5 : 1.2, 'stroke-opacity': on ? 1 : 0.55, 'stroke-dasharray': b.hole ? '2 6' : S.mFloat || S.mPulse || S.mOrbit || S.mMagnet ? '6 6' : '' });
     mk('circle', { cx: b.x, cy: b.y, r: 3, fill: '#fff', 'fill-opacity': on ? 1 : 0.55 });
     if (on) mk('circle', { cx: b.x + b.r * 0.7071, cy: b.y - b.r * 0.7071, r: 8, fill: '#fff', stroke: '#fff' });
+  });
+  if (S.showHandles) S.points.forEach((q, i) => {
+    const d = ptState(q), on = i === S.ptSel;
+    mk('circle', { cx: d.x, cy: d.y, r: d.r, fill: 'none', stroke: '#fff', 'stroke-width': on ? 1.6 : 1, 'stroke-opacity': on ? 0.8 : 0.35, 'stroke-dasharray': '6 6' });
+    const c1 = mk('circle', { cx: d.x, cy: d.y, r: on ? 13 : 9, fill: '#fff', 'fill-opacity': on ? 1 : 0.6, style: 'pointer-events:all;cursor:move' }); c1.dataset.h = 'pc'; c1.dataset.i = i;
+    if (on) { const c2 = mk('circle', { cx: d.x + d.r * 0.7071, cy: d.y + d.r * 0.7071, r: 9, fill: '#fff', style: 'pointer-events:all;cursor:nwse-resize' }); c2.dataset.h = 'pr'; c2.dataset.i = i; }
   });
 }
 refreshers.push(drawOverlay);
@@ -1285,7 +1353,7 @@ const meltBox = h('div', {},
     showIf(h('div', { class: 'field' }, h('div', { class: 'field-row' }, h('div', { class: 'field-name' }, 'Smear color')), (() => { const i = h('input', { type: 'color', value: S.fringe }); i.addEventListener('input', () => { S.fringe = i.value; dirty = true; }); return i; })()), () => selPt()?.type === 'smear'),
     chips('Handles', [{ value: true, label: 'Show' }, { value: false, label: 'Hide' }], (v) => S.showHandles === v, (v) => set('showHandles', v)),
     h('div', { class: 'hint' }, 'Drag a white dot to place a point. The second dot changes its reach. Up to 8 points.')), () => !!selPt()),
-  h('div', { class: 'field' }, h('button', { class: 'btn', onclick: toBalls }, 'Edit as balls')));
+  showIf(h('div', { class: 'field' }, h('button', { class: 'btn', onclick: toBalls }, 'Edit as balls')), () => S.source !== 'balls'));
 // ---------- font library ----------
 const LIB = new Map();   // family -> { group, faces: [{ label, rank, css, range, load }] }
 for (const [name, range] of [['Archivo Black'], ['Bowlby One'], ['Rubik Mono One'], ['Unbounded', [200, 900]], ['Fraunces', [100, 900]], ['Inter', [100, 900]]])
@@ -1424,6 +1492,11 @@ const STYLE_BASE = { mat: 0, env: 0, tint: 0, look: 'gradient', rampMode: 'prese
   cursor: 120, drift: 28, spread: 1, fit: 0.7, size: 430 };
 const STYLES = {
   Mono: { s: { look: 'mono', ground: '#ffffff', ink: '#0a0a0a', flat3d: 0, warpAmt: 0, grain: 0, gooBlur: 14, gloss: 0, rim: 0 } },
+  Ring: { s: { mat: 4, ground: '#ede3c4', warpAmt: 0.3, grain: 0.09, bloom: 0, bloomSize: 110, flat3d: 1, warpScale: 0.7, octaves: 2, depthAuto: true, depthFrac: 1.0, round: 0.9, relief: 1.4, soft: 14, gain: 1, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
+  Film: { s: { mat: 5, ground: '#000000', warpAmt: 0.3, grain: 0.015, bloom: 1, bloomSize: 90, flat3d: 1, warpScale: 0.7, octaves: 2, depthAuto: true, depthFrac: 1.0, round: 0.9, relief: 1.4, soft: 14, gain: 1, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
+  Oil: { s: { mat: 6, ground: '#000000', warpAmt: 0.3, grain: 0.02, bloom: 1, bloomSize: 110, flat3d: 1, warpScale: 0.7, octaves: 2, depthAuto: true, depthFrac: 1.0, round: 0.9, relief: 1.4, soft: 14, gain: 1, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
+  Glass: { s: { mat: 7, ground: '#000000', warpAmt: 0.3, grain: 0.02, bloom: 1, bloomSize: 100, flat3d: 1, warpScale: 0.7, octaves: 2, depthAuto: true, depthFrac: 1.0, round: 0.9, relief: 1.4, soft: 14, gain: 1, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
+  Flow: { s: { mat: 8, ground: '#020207', warpAmt: 0.3, grain: 0.06, bloom: 1, bloomSize: 170, flat3d: 1, warpScale: 0.7, octaves: 2, depthAuto: true, depthFrac: 1.0, round: 0.9, relief: 1.4, soft: 14, gain: 1, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
   Thermal: { palette: 'thermal', s: { warpAmt: 0.1, warpScale: 0.6, octaves: 2, gloss: 0.2, rim: 0.15 } },
   Chrome: { s: { mat: 1, ground: '#0c0d11', tint: 0, env: 0.5, warpAmt: 0, warpScale: 0.7, octaves: 2, gooBlur: 16, depthFrac: 1.0, round: 1.0, relief: 1.5, soft: 10, grain: 0.02, shadow: 0, bloom: 0.25, bloomSize: 80 } },
   Prism: { palette: 'blueRed', s: { mat: 2, env: 0.9, ground: '#eef0f4', gain: 0.75, shift: 0.05, warpAmt: 0.08, warpScale: 0.6, octaves: 2, gooBlur: 14, depthFrac: 1.0, round: 0.9, relief: 1.3, soft: 10, gloss: 0.5, shin: 90, rim: 0.5, rimPow: 2.5, rimCol: '#ffffff', grain: 0.02, shadow: 0.22, shadowDist: 26 } },
@@ -1449,7 +1522,7 @@ const genOn = () => S.look === 'duotone' || S.look === 'spectrum' || (S.look ===
 controls.append(
   section('Style', chips('', Object.keys(STYLES).map((k) => ({ value: k, label: k })), (v) => S.style === v, applyStyle)),
   section('Source', chips('', [{ value: 'balls', label: 'Compose' }, { value: 'text', label: 'Text' }, { value: 'svg', label: 'SVG' }], (v) => S.source === v, setSource), composeBox, textBox, svgBox),
-  showIf(section('Deform', meltBox), () => S.source !== 'balls'),
+  section('Deform', meltBox),
   section('Motion',
     slider('Spread', 'spread', 0.5, 1.4, 0.01, fmt(2)), slider('Drift', 'drift', 0, 200, 1, fmt(0, 'px')),
     slider('Speed', 'speed', 0, 2, 0.01, fmt(2)), slider('Pointer blob', 'cursor', 0, 260, 1, fmt(0, 'px'))),
