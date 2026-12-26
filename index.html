@@ -13,16 +13,8 @@
 </style>
 </head>
 <body>
-<header class="site-header"><a href="https://www.memoesparza.com">Memo Esparza</a></header>
-<main class="page">
-  <div class="intro">
-    <h1 class="heading">Metaball effects</h1>
-    <p>Drag circles into custom metaball compositions, or fuse type and SVG shapes into one liquid body.</p>
-  </div>
-  <div class="tabs" role="tablist" id="tabs"></div>
-  <div class="app">
-    <aside class="panel" id="panel"><div id="controls"></div></aside>
-    <div class="stage">
+<div class="app">
+  <div class="stage">
     <div class="stage-header">
       <h1 class="stage-title">Preview</h1>
       <div class="stage-meta" id="meta"></div>
@@ -34,8 +26,15 @@
       <button class="btn" id="pause" title="Space">Pause</button>
     </div>
   </div>
-  </div>
-</main>
+  <aside class="panel" id="panel">
+    <div class="panel-brand"><div class="panel-brand-dot"></div><div class="panel-brand-name">Metaball · WebGL2</div></div>
+    <h2 class="panel-title">Metaball effects</h2>
+    <p class="panel-sub">
+      Drag circles into custom metaball compositions, or fuse type and SVG shapes into one liquid body. Pick a style, then adjust color, light, motion and deformation points.
+    </p>
+    <div id="controls"></div>
+  </aside>
+</div>
 
 <script>
 const NS = 'http://www.w3.org/2000/svg';
@@ -1385,29 +1384,25 @@ controls.append(
     showIf(h('div', { class: 'btn-row', style: 'margin-top:8px' }, h('button', { class: 'btn', onclick: downloadSVG }, 'SVG outline'), h('button', { class: 'btn', onclick: copySVG }, 'Copy SVG')), () => S.source === 'balls')),
 );
 
-// ---------- tabs: the blocks above grouped by topic ----------
-const TOPICS = { Source: ['Source'], Style: ['Style'], Deform: ['Deform'], Motion: ['Motion'], Shape: ['Goo', 'Shape depth'], Color: ['Look', 'Color', 'Intensity', 'Flow'],
+// ---------- accordion: the blocks above grouped into topics, one open at a time ----------
+const TOPICS = { Style: ['Style'], Source: ['Source'], Deform: ['Deform'], Motion: ['Motion'], Shape: ['Goo', 'Shape depth'], Color: ['Look', 'Color', 'Intensity', 'Flow'],
   Light: ['Light', 'Glow and shadow'], Finish: ['Outline', 'Grain'], Export: ['Export'] };
 const blocks = Object.fromEntries([...controls.children].map((el) => [el.querySelector('.section-label').textContent, el]));
 let openTopic = 'Source';
-try { openTopic = localStorage.getItem('metaball-topic') || openTopic; } catch (e) {}
-if (!TOPICS[openTopic]) openTopic = 'Source';
-const tabbar = document.getElementById('tabs');
+try { openTopic = localStorage.getItem('metaball-topic') ?? openTopic; } catch (e) {}
 const topicItems = Object.entries(TOPICS).map(([name, parts]) => {
-  const body = h('div', { role: 'tabpanel', 'aria-label': name }, ...parts.map((n) => blocks[n]));
-  const tab = h('button', { class: 'tab', type: 'button', role: 'tab' }, name);
+  const body = h('div', { class: 'topic-body' }, ...parts.map((n) => blocks[n]));
+  const head = h('button', { class: 'topic-head', type: 'button' }, h('span', {}, name), h('span', { class: 'topic-mark' }));
+  const item = h('div', { class: 'topic' }, head, body);
   if (parts.length === 1) body.querySelector('.section-label').hidden = true;
-  tab.addEventListener('click', () => { openTopic = name; try { localStorage.setItem('metaball-topic', name); } catch (e) {} showTopics(); });
-  return { name, parts, tab, body };
+  head.addEventListener('click', () => { openTopic = openTopic === name ? '' : name; try { localStorage.setItem('metaball-topic', openTopic); } catch (e) {} showTopics(); item.scrollIntoView({ block: 'nearest' }); });
+  refreshers.push(() => { item.hidden = parts.every((n) => blocks[n].hidden); });
+  return { name, item, head, body };
 });
 function showTopics() {
-  for (const x of topicItems) x.tab.hidden = x.parts.every((n) => blocks[n].hidden);
-  const shown = topicItems.find((x) => x.name === openTopic && !x.tab.hidden) || topicItems[0];
-  for (const x of topicItems) { x.body.hidden = x !== shown; x.tab.setAttribute('aria-selected', x === shown); }
+  for (const t_ of topicItems) { const on = t_.name === openTopic; t_.body.hidden = !on; t_.head.setAttribute('aria-expanded', on); t_.item.classList.toggle('open', on); }
 }
-refreshers.push(showTopics);
-tabbar.replaceChildren(...topicItems.map((x) => x.tab));
-controls.replaceChildren(...topicItems.map((x) => x.body));
+controls.replaceChildren(...topicItems.map((x) => x.item));
 showTopics();
 
 function exportPNG(scale) {
