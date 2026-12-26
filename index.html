@@ -61,6 +61,10 @@ html, body { margin: 0; background: var(--bg); color: var(--text); font-family: 
 .field-row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
 .field-name { font-size: 14px; color: var(--text-dim); }
 .field-value { font-size: 13px; color: var(--text-dimmer); font-variant-numeric: tabular-nums; }
+input.field-value { font-family: inherit; text-align: right; background: transparent; border: 0; border-radius: 0; padding: 2px 4px; margin: -2px -4px; min-width: 0; width: auto; cursor: text; }
+input.field-value:hover, input.field-value:focus { background: rgba(2, 6, 23, 0.06); outline: none; }
+@media (pointer: coarse) { input.field-value { font-size: 16px; } }     /* smaller text makes phones zoom in on tap */
+
 .hint { margin-top: 8px; font-size: 13px; line-height: 1.3; color: var(--text-dimmer); }
 
 /* controls */
@@ -1433,12 +1437,26 @@ function set(key, value, opts = {}) {
   refresh();
 }
 const section = (label, ...f) => h('div', { class: 'section' }, h('div', { class: 'section-label' }, label), ...f);
+// the number beside a slider, which can also be typed into
+function numberBox(commit) {
+  const box = h('input', { class: 'field-value', type: 'text', autocomplete: 'off', spellcheck: 'false' });
+  let shown = '';
+  box.show = (text) => { shown = text; if (document.activeElement !== box) { box.value = text; box.size = Math.max(text.length, 3); } };
+  box.addEventListener('focus', () => box.select());
+  box.addEventListener('input', () => { box.size = Math.max(box.value.length, 3); });
+  box.addEventListener('change', () => { const n = parseFloat(box.value.replace(',', '.').replace('\u2212', '-')); if (Number.isFinite(n)) commit(n); });
+  box.addEventListener('keydown', (e) => { if (e.key === 'Escape') box.value = shown; if (e.key === 'Enter' || e.key === 'Escape') box.blur(); e.stopPropagation(); });
+  box.addEventListener('blur', () => { box.value = shown; box.size = Math.max(shown.length, 3); });
+  return box;
+}
+const within = (n, min, max) => Math.min(Math.max(n, +min), +max);
 function slider(label, key, min, max, step, format, opts = {}) {
-  const val = h('div', { class: 'field-value' }), input = h('input', { type: 'range', min, max, step });
+  const scale = Math.round(parseFloat(format(max)) / max) || 1;          // percentages are typed as shown
+  const val = numberBox((n) => { set(key, within(n / scale, min, max), opts); refresh(); }), input = h('input', { type: 'range', min, max, step });
   input.value = S[key];
   input.addEventListener('input', () => set(key, parseFloat(input.value), opts));
   const field = h('div', { class: 'field' }, h('div', { class: 'field-row' }, h('div', { class: 'field-name' }, label), val), input);
-  refreshers.push(() => { val.textContent = format(S[key]); if (document.activeElement !== input) input.value = S[key]; });
+  refreshers.push(() => { val.show(format(S[key])); if (document.activeElement !== input) input.value = S[key]; });
   return field;
 }
 function chips(label, options, isActive, onpick) {
@@ -1606,9 +1624,10 @@ function ptSet(key, value) {
   ptChanged();
 }
 function ptSlider(label, key, min, max, step, format) {
-  const val = h('div', { class: 'field-value' }), input = h('input', { type: 'range', min, max, step });
+  const scale = Math.round(parseFloat(format(max)) / max) || 1;
+  const val = numberBox((n) => { ptSet(key, within(n / scale, min, max)); refresh(); }), input = h('input', { type: 'range', min, max, step });
   input.addEventListener('input', () => ptSet(key, parseFloat(input.value)));
-  refreshers.push(() => { const q = selPt(); if (!q) return; val.textContent = format(q[key]); if (document.activeElement !== input) input.value = q[key]; });
+  refreshers.push(() => { const q = selPt(); if (!q) return; val.show(format(q[key])); if (document.activeElement !== input) input.value = q[key]; });
   return h('div', { class: 'field' }, h('div', { class: 'field-row' }, h('div', { class: 'field-name' }, label), val), input);
 }
 const opts = (...a) => a.map((v) => ({ value: v, label: v[0].toUpperCase() + v.slice(1) }));
@@ -1718,7 +1737,7 @@ current.addEventListener('click', () => openList(drop.hidden));
 const styleSel = h('select', { class: 'text-input' });
 styleSel.addEventListener('change', () => pickFace(S.family, +styleSel.value));
 const styleField = h('div', { class: 'field' }, h('div', { class: 'field-row' }, h('div', { class: 'field-name' }, 'Style')), styleSel);
-const weightInput = h('input', { type: 'range', step: 1 }), weightVal = h('div', { class: 'field-value' });
+const weightInput = h('input', { type: 'range', step: 1 }), weightVal = numberBox((n) => { set('weight', within(Math.round(n), weightInput.min, weightInput.max), { layout: true }); refresh(); });
 weightInput.addEventListener('input', () => set('weight', +weightInput.value, { layout: true }));
 const weightField = h('div', { class: 'field' }, h('div', { class: 'field-row' }, h('div', { class: 'field-name' }, 'Weight'), weightVal), weightInput);
 refreshers.push(() => {
@@ -1726,7 +1745,7 @@ refreshers.push(() => {
   current.replaceChildren(h('span', {}, S.family), h('span', { class: 'font-count' }, 'Change'));
   styleSel.replaceChildren(...f.faces.map((x, j) => h('option', { value: j }, x.label))); styleSel.value = String(S.face); styleField.hidden = f.faces.length < 2;
   weightField.hidden = !face.range;
-  if (face.range) { weightInput.min = face.range[0]; weightInput.max = face.range[1]; weightInput.value = S.weight; weightVal.textContent = Math.round(S.weight); }
+  if (face.range) { weightInput.min = face.range[0]; weightInput.max = face.range[1]; weightInput.value = S.weight; weightVal.show(String(Math.round(S.weight))); }
 });
 const textArea = h('textarea', { class: 'text-input', rows: 2, maxlength: 120 }); textArea.value = S.text;
 textArea.addEventListener('input', () => set('text', textArea.value, { layout: true }));
