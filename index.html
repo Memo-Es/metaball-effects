@@ -211,7 +211,7 @@ const S = {
   ramp: PALETTES.blueRed.ramp.slice(),
   look: 'gradient', rampMode: 'preset', base: '#2f7be8', ink: '#ffffff', harmony: 'single', hueShift: 0, chroma: 1,
   whiteAmt: 0, contrast: 0, bright: 0, flat3d: 1, lightAmt: 1, rimCol: '#ffffff',
-  bloom: 0, bloomSize: 110, softEdge: 0, dirAmt: 0, dirAng: 0, style: null, balls: P_BALLS.map((b) => ({ ...b })), pattern: false, patType: 'sphere', patScale: 300, patDot: 0.82, patFall: 0, patRot: 0, patSpin: 0.25, patTilt: 20, patX: 0, patY: 0, patCols: 9, patRows: 9, patStagger: false, patRings: 8, patRingsR: 6, patCount: 24, patN: 90, patBlend: 3, mat: 0, env: 0, tint: 0, points: [], ptSel: -1, fringe: '#7a1c1c', sel: -1, heatMove: 'mouse', monoHeat: 'off', paint: false, paintMirror: 8, paintDot: 1, paintCell: 58, heatSize: 1, heatPull: 1.4, blend: 42, newR: 60, showHandles: true, mFloat: false, mPulse: false, mOrbit: false, mMagnet: false, depthAuto: true, depthFrac: 1.0, shadow: 0, shadowDist: 20, outlineW: 5, grainSize: 1,
+  bloom: 0, bloomSize: 110, softEdge: 0, dirAmt: 0, dirAng: 0, style: null, balls: P_BALLS.map((b) => ({ ...b })), pattern: false, patType: 'sphere', patScale: 300, patDot: 0.82, patFall: 0, patRot: 0, patSpin: 0.25, patTilt: 20, patX: 0, patY: 0, patCols: 9, patRows: 9, patStagger: false, patRings: 8, patRingsR: 6, patCount: 24, patN: 90, patBlend: 3, mat: 0, env: 0, tint: 0, points: [], ptSel: -1, fringe: '#7a1c1c', sel: -1, heatMove: 'mouse', monoHeat: 'off', paint: false, paintMirror: 8, paintDot: 1, paintCell: 58, heatSize: 1, heatTrail: 0.5, heatRamp: PALETTES.thermal.ramp.slice(), heatPull: 1.4, blend: 42, newR: 60, showHandles: true, mFloat: false, mPulse: false, mOrbit: false, mMagnet: false, depthAuto: true, depthFrac: 1.0, shadow: 0, shadowDist: 20, outlineW: 5, grainSize: 1,
 };
 
 // ---------- GL setup ----------
@@ -433,6 +433,26 @@ function inflate() {
   pass(COPY, T.dome, () => bindTex(COPY, 0, 'uU', prev.tex));
 }
 
+const SAMPLING = `
+// ---- bicubic B-spline sampling from four bilinear taps ----
+vec4 cubicW(float v){
+  vec4 n = vec4(1.0, 2.0, 3.0, 4.0) - v; vec4 s = n*n*n;
+  float x = s.x, y = s.y - 4.0*s.x, z = s.z - 4.0*s.y + 6.0*s.x, w = 6.0 - x - y - z;
+  return vec4(x, y, z, w) * (1.0/6.0);
+}
+vec4 bicubic(sampler2D t, vec2 uv){
+  vec2 res = vec2(textureSize(t, 0));
+  uv = uv * res - 0.5; vec2 f = fract(uv); uv -= f;
+  vec4 xc = cubicW(f.x), yc = cubicW(f.y);
+  vec4 c = uv.xxyy + vec2(-0.5, 1.5).xyxy;
+  vec4 s = vec4(xc.xz + xc.yw, yc.xz + yc.yw);
+  vec4 off = c + vec4(xc.yw, yc.yw) / s; off /= res.xxyy;
+  vec4 s0 = texture(t, off.xz), s1 = texture(t, off.yz), s2 = texture(t, off.xw), s3 = texture(t, off.yw);
+  float sx = s.x / (s.x + s.y), sy = s.z / (s.z + s.w);
+  return mix(mix(s3, s2, sx), mix(s1, s0, sx), sy);
+}
+
+`;
 const FINAL_SRC = `
 uniform sampler2D uM, uSd, uF, uLut, uG, uDome;
 uniform vec4 uBox;
@@ -479,25 +499,7 @@ float fbm(vec2 p){
   return v;
 }
 
-// ---- bicubic B-spline sampling from four bilinear taps ----
-vec4 cubicW(float v){
-  vec4 n = vec4(1.0, 2.0, 3.0, 4.0) - v; vec4 s = n*n*n;
-  float x = s.x, y = s.y - 4.0*s.x, z = s.z - 4.0*s.y + 6.0*s.x, w = 6.0 - x - y - z;
-  return vec4(x, y, z, w) * (1.0/6.0);
-}
-vec4 bicubic(sampler2D t, vec2 uv){
-  vec2 res = vec2(textureSize(t, 0));
-  uv = uv * res - 0.5; vec2 f = fract(uv); uv -= f;
-  vec4 xc = cubicW(f.x), yc = cubicW(f.y);
-  vec4 c = uv.xxyy + vec2(-0.5, 1.5).xyxy;
-  vec4 s = vec4(xc.xz + xc.yw, yc.xz + yc.yw);
-  vec4 off = c + vec4(xc.yw, yc.yw) / s; off /= res.xxyy;
-  vec4 s0 = texture(t, off.xz), s1 = texture(t, off.yz), s2 = texture(t, off.xw), s3 = texture(t, off.yw);
-  float sx = s.x / (s.x + s.y), sy = s.z / (s.z + s.w);
-  return mix(mix(s3, s2, sx), mix(s1, s0, sx), sy);
-}
-
-// a small photo studio to reflect: graded sky, dark horizon, two softboxes and a floor bounce
+${SAMPLING}// a small photo studio to reflect: graded sky, dark horizon, two softboxes and a floor bounce
 vec3 studio(vec3 R){
   float up = -R.y;
   float c = mix(0.05, 0.62, smoothstep(-0.7, 0.9, up));
@@ -1044,14 +1046,16 @@ const hex3Early = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 
 // ---------- thermal: heat spots drag the letters, soften them, and the softness is read as colour ----------
 const COVER = program(HEAD + `uniform sampler2D uSd; out vec4 o; void main(){ o = vec4(clamp(0.5 - texelFetch(uSd, ivec2(gl_FragCoord.xy), 0).r, 0.0, 1.0), 0.0, 0.0, 1.0); }`);
 const HEAT = program(HEAD + `
-uniform sampler2D uSd, uH1, uH2, uH3, uH4, uLut;
+uniform sampler2D uSd, uM, uH1, uH2, uH3, uH4, uLut;
+uniform float uThr; uniform int uUseMask;
 uniform vec2 uRes; uniform vec4 uSpot[4]; uniform vec2 uDrag[4]; uniform float uPull, uWave, uTime;
 uniform vec3 uGround, uInk, uHeat[6]; uniform int uMono; uniform float uFull; out vec4 o;
 float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   vec4 h = fract(sin(vec4(0.0, 1.0, 57.0, 58.0) + dot(i, vec2(1.0, 57.0))) * 43758.5453);
   return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y); }
-void main(){
-  vec2 uv = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uRes, size = vec2(textureSize(uSd, 0)), p = uv * size;
+${SAMPLING}
+vec3 shade(vec2 frag){
+  vec2 uv = vec2(frag.x, uRes.y - frag.y) / uRes, size = vec2(textureSize(uSd, 0)), p = uv * size;
   vec2 w = p / uWave;
   vec2 q = p + uWave * 0.7 * (vec2(noise(w + uTime * 0.6), noise(w + 7.3 - uTime * 0.5)) - 0.5);
   float heat = 0.0; vec2 push = vec2(0.0);
@@ -1067,16 +1071,21 @@ void main(){
   }
   float hot = 1.0 - exp(-1.3 * heat);
   vec2 at = (p - push * uPull) / size;
-  float sd = texture(uSd, at).r, aa = fwidth(sd) * 0.7 + 1e-4;
-  float solid = 1.0 - smoothstep(-aa, aa, sd);
+  float edge = uUseMask == 1 ? bicubic(uM, at).r - uThr : -bicubic(uSd, at).r, aa = fwidth(edge) * 0.35 + 1e-5;
+  float solid = smoothstep(-aa, aa, edge);
   float a = texture(uH1, at).r, b = texture(uH2, at).r, c = texture(uH3, at).r, e = texture(uH4, at).r;
   float lv = hot * 4.0;
   float v = lv < 1.0 ? mix(solid, a, lv) : lv < 2.0 ? mix(a, b, lv - 1.0) : lv < 3.0 ? mix(b, c, lv - 2.0) : mix(c, e, lv - 3.0);
   float u = clamp((v - 0.1) / 0.78, 0.001, 0.999), x = u * 5.0; int n = min(int(x), 4);
   vec3 band = uMono == 1 ? mix(uHeat[n], uHeat[n + 1], x - float(n)) : texture(uLut, vec2(u, 0.5)).rgb;
-  band = mix(uGround, band, smoothstep(0.04, 0.2, v));
-  band = mix(band, uInk, smoothstep(0.84, 0.99, v));
-  vec3 col = mix(mix(uGround, uInk, solid), band, smoothstep(0.03, 0.16, hot));
+  float fv = fwidth(v) * 0.5 + 1e-4;
+  band = mix(uGround, band, smoothstep(0.1 - fv, 0.13 + fv, v));
+  band = mix(band, uInk, smoothstep(0.87 - fv, 0.93 + fv, v));
+  float on = smoothstep(0.05, 0.09, hot);
+  return mix(mix(uGround, uInk, solid), band, on);
+}
+void main(){   // four samples a pixel keep the thin bands and dragged edges clean
+  vec3 col = 0.25 * (shade(gl_FragCoord.xy + vec2(-0.25, -0.25)) + shade(gl_FragCoord.xy + vec2(0.25, -0.25)) + shade(gl_FragCoord.xy + vec2(-0.25, 0.25)) + shade(gl_FragCoord.xy + vec2(0.25, 0.25)));
   o = vec4(col + (fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.0058)))) - 0.5) / 255.0, 1.0);
 }`);
 
@@ -1084,7 +1093,7 @@ const spotBuf = new Float32Array(16), dragBuf = new Float32Array(8);
 let trail = null, walkers = [], grid = null, gridAt = -99, heatT = 0, hover = 0;
 const monoHeat = () => S.mat === 0 && S.look === 'mono' && S.monoHeat !== 'off';
 const heatActive = () => S.mat === 17 || monoHeat();
-const heatStops = new Float32Array(PALETTES.thermal.ramp.flatMap(hex3Early));
+
 // the stroke, read back coarsely: how far inside the shape each cell sits
 function readStroke() {
   const px = new Float32Array(SW * SH * 4); gl.bindFramebuffer(gl.FRAMEBUFFER, T.sd.fbo); gl.readPixels(0, 0, SW, SH, gl.RGBA, gl.FLOAT, px);
@@ -1124,7 +1133,8 @@ function heatSpots(k) {
     if (!trail) trail = { p: [[tx, ty], [tx, ty], [tx, ty]] };
     trail.tx = tx; trail.ty = ty;
     let aim = [tx, ty], moving = false;
-    [0.22, 0.1, 0.055].forEach((ease, i) => {
+    [0.22, 0.1, 0.055].forEach((base, i) => {
+      const ease = i ? base ** (S.heatTrail * 2) : base;      // the lead stays quick, only the tail stretches
       const at = trail.p[i], dx = aim[0] - at[0], dy = aim[1] - at[1], len = Math.hypot(dx, dy), m = Math.min(len, size * 0.8) / (len || 1);
       at[0] += dx * ease; at[1] += dy * ease; aim = at; if (len > 0.5) moving = true;
       spotBuf.set([at[0], at[1], size * (1 - i * 0.2), (1 - i * 0.22) * (mono ? hover : 1)], i * 4); dragBuf.set([dx * m * 0.7, dy * m * 0.7], i * 2);
@@ -1147,17 +1157,18 @@ function heatSpots(k) {
   return size;
 }
 function renderHeat() {
-  const k = SW / W, half = Math.min(Math.max(autoD, 4), SW * 0.019);
+  const k = SW / W, half = Math.min(Math.max(autoD, 4), SW * 0.012);
   pass(COVER, T.h0, () => bindTex(COVER, 0, 'uSd', T.sd.tex));
   let from = T.h0, done = 0;
   [0.25, 0.55, 0.95, 1.5].forEach((m, i) => { const sigma = half * m, to = T['h' + (i + 1)]; blur(from.tex, to, Math.sqrt(sigma * sigma - done * done)); done = sigma; from = to; });
   const size = heatSpots(k);
   pass(HEAT, null, () => {
-    bindTex(HEAT, 0, 'uSd', T.sd.tex); bindTex(HEAT, 1, 'uH1', T.h1.tex); bindTex(HEAT, 2, 'uH2', T.h2.tex); bindTex(HEAT, 3, 'uH3', T.h3.tex); bindTex(HEAT, 4, 'uH4', T.h4.tex); bindTex(HEAT, 5, 'uLut', lutTex);
+    bindTex(HEAT, 0, 'uSd', T.sd.tex); bindTex(HEAT, 1, 'uH1', T.h1.tex); bindTex(HEAT, 2, 'uH2', T.h2.tex); bindTex(HEAT, 3, 'uH3', T.h3.tex); bindTex(HEAT, 4, 'uH4', T.h4.tex); bindTex(HEAT, 5, 'uLut', lutTex); bindTex(HEAT, 6, 'uM', T.mask.tex);
+    setU(HEAT, 'uThr', S.thr); setI(HEAT, 'uUseMask', S.source === 'balls' && !S.points.length ? 0 : 1);
     gl.uniform4fv(uni(HEAT, 'uSpot[0]'), spotBuf); gl.uniform2fv(uni(HEAT, 'uDrag[0]'), dragBuf);
     setU(HEAT, 'uRes', [canvas.width, canvas.height]); setU(HEAT, 'uPull', S.heatPull); setU(HEAT, 'uWave', size * 0.55); setU(HEAT, 'uTime', t);
     setU(HEAT, 'uGround', hex3(S.ground)); setU(HEAT, 'uInk', hex3(S.ink));
-    setI(HEAT, 'uMono', monoHeat() ? 1 : 0); setU(HEAT, 'uFull', S.mat === 17 ? 0.85 : 0); gl.uniform3fv(uni(HEAT, 'uHeat[0]'), heatStops);
+    setI(HEAT, 'uMono', monoHeat() ? 1 : 0); setU(HEAT, 'uFull', S.mat === 17 ? 0.85 : 0); gl.uniform3fv(uni(HEAT, 'uHeat[0]'), new Float32Array(S.heatRamp.slice(0, 6).flatMap(hex3Early)));
   }, canvas.width, canvas.height);
 }
 function render() {
@@ -1864,7 +1875,7 @@ const STYLES = {
   Ring: { s: { mat: 4, ground: '#ede3c4', warpAmt: 0.3, grain: 0.09, bloom: 0, bloomSize: 110, flat3d: 1, warpScale: 0.7, octaves: 2, depthAuto: true, depthFrac: 1.0, round: 0.9, relief: 1.4, soft: 14, gain: 1, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
   Glass: { s: { mat: 7, ground: '#000000', warpAmt: 0.3, grain: 0.02, bloom: 1, bloomSize: 100, flat3d: 1, warpScale: 0.7, octaves: 2, depthAuto: true, depthFrac: 1.0, round: 0.9, relief: 1.4, soft: 14, gain: 1, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
   Flow: { s: { mat: 8, ground: '#020207', warpAmt: 0.3, grain: 0.06, bloom: 1, bloomSize: 170, flat3d: 1, warpScale: 0.7, octaves: 2, depthAuto: true, depthFrac: 1.0, round: 0.9, relief: 1.4, soft: 14, gain: 1, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
-  Thermal: { palette: 'thermal', s: { mat: 17, ground: '#ffffff', ink: '#220836', flat3d: 0, warpAmt: 0, grain: 0, bloom: 0, gloss: 0, rim: 0, shadow: 0, outlineOn: false, gooBlur: 1, cursor: 0, drift: 0, depthAuto: true } },
+  Thermal: { palette: 'thermal', s: { mat: 17, ground: '#ffffff', ink: '#220836', flat3d: 0, warpAmt: 0, grain: 0, bloom: 0, gloss: 0, rim: 0, shadow: 0, outlineOn: false, gooBlur: 1.5, cursor: 0, drift: 0, depthAuto: true } },
   Chrome: { s: { mat: 1, ground: '#0c0d11', tint: 0, env: 0.5, warpAmt: 0, warpScale: 0.7, octaves: 2, gooBlur: 16, depthFrac: 1.0, round: 1.0, relief: 1.5, soft: 10, grain: 0.02, shadow: 0, bloom: 0.25, bloomSize: 80 } },
   Prism: { palette: 'blueRed', s: { mat: 2, env: 0.9, ground: '#eef0f4', gain: 0.75, shift: 0.05, warpAmt: 0.08, warpScale: 0.6, octaves: 2, gooBlur: 14, depthFrac: 1.0, round: 0.9, relief: 1.3, soft: 10, gloss: 0.5, shin: 90, rim: 0.5, rimPow: 2.5, rimCol: '#ffffff', grain: 0.02, shadow: 0.22, shadowDist: 26 } },
   Bubblegum: { palette: 'bubblegum', s: {} },
@@ -1889,9 +1900,10 @@ const genOn = () => S.look === 'duotone' || S.look === 'spectrum' || (S.look ===
 const monoChips = chips('Thermal effect', [{ value: 'off', label: 'Off' }, { value: 'hover', label: 'On hover' }, { value: 'float', label: 'Floating' }], (v) => S.monoHeat === v, (v) => set('monoHeat', v));
 const moveChips = chips('Heat follows', [{ value: 'mouse', label: 'Mouse' }, { value: 'float', label: 'Floating' }], (v) => S.heatMove === v, (v) => set('heatMove', v));
 const monoBox = h('div', {}, monoChips);
-const heatBox = h('div', {}, moveChips,
+const trailSlider = slider('Trail', 'heatTrail', 0, 1, 0.01, fmt(2));
+const heatBox = h('div', {}, moveChips, trailSlider,
   slider('Heat size', 'heatSize', 0.4, 2.5, 0.05, fmt(2)), slider('Pull', 'heatPull', 0, 2, 0.05, fmt(2)));
-refreshers.push(() => { const mono = S.mat === 0 && S.look === 'mono'; monoBox.hidden = !mono; heatBox.hidden = !heatActive(); moveChips.hidden = S.mat !== 17; canvas.style.touchAction = heatActive() ? 'none' : ''; });
+refreshers.push(() => { const mono = S.mat === 0 && S.look === 'mono'; monoBox.hidden = !mono; heatBox.hidden = !heatActive(); moveChips.hidden = S.mat !== 17; trailSlider.hidden = (S.mat === 17 ? S.heatMove : S.monoHeat) === 'float'; canvas.style.touchAction = heatActive() ? 'none' : ''; });
 const paintBox = h('div', {},
   chips('Draw on grid', [{ value: false, label: 'Off' }, { value: true, label: 'On' }], (v) => S.paint === v, (v) => {
     S.paint = v; if (v) { S.pattern = false; S.balls = []; S.sel = -1; S.blend = 4; S.drift = 0; S.spread = 1; S.cursor = 0; } dirty = true; refresh(); }),
@@ -1899,6 +1911,16 @@ const paintBox = h('div', {},
   slider('Dot', 'paintDot', 0.4, 1.2, 0.05, fmt(2)), slider('Grid', 'paintCell', 30, 120, 2, fmt(0, 'px')));
 composeBox.append(paintBox);
 refreshers.push(() => { [...paintBox.children].slice(1).forEach((c) => { c.hidden = !S.paint; }); });
+const swatchRow = h('div', { class: 'stops' });
+const swatches = h('div', { class: 'field' }, h('div', { class: 'field-row' }, h('div', { class: 'field-name' }, 'Heat colors, edge to core')), swatchRow);
+refreshers.push(() => {
+  swatches.hidden = !heatActive(); if (swatches.hidden) return;
+  const thermal = S.mat === 17, list = thermal ? S.ramp : S.heatRamp;
+  if (swatchRow.contains(document.activeElement)) return;   // leave the open picker alone
+  const pick = (value, onpick) => { const input = h('input', { type: 'color' }); input.value = value; input.addEventListener('input', () => { onpick(input.value); dirty = true; }); return input; };
+  swatchRow.replaceChildren(...list.map((c, i) => pick(c, (v) => { list[i] = v; if (thermal) { S.rampMode = 'preset'; buildLut(); } })),
+    ...(thermal ? [pick(S.ink, (v) => { S.ink = v; })] : []));
+});
 controls.append(
   section('Style', chips('', Object.keys(STYLES).map((k) => ({ value: k, label: k })), (v) => S.style === v, applyStyle)),
   section('Source', chips('', [{ value: 'balls', label: 'Compose' }, { value: 'text', label: 'Text' }, { value: 'svg', label: 'SVG' }], (v) => S.source === v, setSource), composeBox, textBox, svgBox),
@@ -1915,6 +1937,7 @@ controls.append(
   section('Look',
     chips('', [{ value: 'mono', label: 'Mono' }, { value: 'duotone', label: 'Duotone' }, { value: 'gradient', label: 'Gradient' }, { value: 'spectrum', label: 'Spectrum' }], (v) => S.look === v, setLook)),
   section('Color',
+    swatches,
     h('div', { class: 'field' }, h('div', { class: 'stops' },
       colorField('Ground', 'ground'),
       showIf(colorField('Ink', 'ink', { lut: true }), () => S.look === 'mono'),
@@ -1992,9 +2015,9 @@ const words = (w) => w.split(' ');
 const PARTS = {
   Source: words('source text family face weight size track lineH align textCase wide slant textRot textX textY fit pattern patType patScale patDot patFall patRot patSpin patBlend patX patY patCount patRings patRingsR patCols patRows patStagger patN patTilt balls blend newR'),
   Deform: words('points fringe showHandles'),
-  Motion: words('monoHeat heatMove heatSize heatPull spread drift speed cursor mFloat mPulse mOrbit mMagnet'),
+  Motion: words('heatTrail monoHeat heatMove heatSize heatPull spread drift speed cursor mFloat mPulse mOrbit mMagnet'),
   Shape: words('gooBlur thr softEdge detail rough depth depthAuto depthFrac soft round'),
-  Color: words('style mat env tint look ground ink base outline palette ramp rampMode harmony hueShift chroma dirAmt dirAng whiteAmt bright contrast gain shift repeat bands warpAmt warpScale warpSpeed octaves'),
+  Color: words('heatRamp style mat env tint look ground ink base outline palette ramp rampMode harmony hueShift chroma dirAmt dirAng whiteAmt bright contrast gain shift repeat bands warpAmt warpScale warpSpeed octaves'),
   Light: words('flat3d lightAmt gloss shin rim rimPow rimCol shade relief lightAng bloom bloomSize shadow shadowDist'),
   Finish: words('outlineOn outlineW grain grainSize grainLive'),
 };
