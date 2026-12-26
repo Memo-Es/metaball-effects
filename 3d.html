@@ -100,25 +100,28 @@ function inflate(F) {
 
 // ---------- mesh: marching squares over the field, front and back welded along the rim ----------
 const UNIT = 1 / 130;   // frame pixels to world units
-function buildGeometry() {
+function buildGeometry(extrude) {
   const F = field(), u = inflate(F);
-  const pos = [], nor = [], idx = [], front = new Int32Array(GW * GH).fill(-1), back = new Int32Array(GW * GH).fill(-1), rim = new Map();
+  const pos = [], nor = [], idx = [], edges = [], walls = [], half = 0.3 * S.depth / (cell * UNIT), front = new Int32Array(GW * GH).fill(-1), back = new Int32Array(GW * GH).fill(-1), rim = new Map();
   const U = (i, j) => u[Math.max(0, Math.min(GH - 1, j)) * GW + Math.max(0, Math.min(GW - 1, i))];
   const add = (x, y, z, nx, ny, nz) => { pos.push((x * cell - W / 2) * UNIT, -(y * cell - H / 2) * UNIT, z * cell * UNIT); const l = Math.hypot(nx, ny, nz) || 1; nor.push(nx / l, -ny / l, nz / l); return pos.length / 3 - 1; };
+  const inner = (v) => edges.push(Math.sqrt(Math.max(v, 0)) * cell * UNIT);
   const vert = (i, j, side) => {
     const a = j * GW + i, map = side > 0 ? front : back;
     if (map[a] < 0) {
-      const v = Math.max(U(i, j), 0.02), z = 2 * Math.sqrt(v) * S.depth, gx = (U(i + 1, j) - U(i - 1, j)) / 2, gy = (U(i, j + 1) - U(i, j - 1)) / 2;
-      map[a] = add(i, j, side * z, -gx * S.depth, -gy * S.depth, side * Math.sqrt(v));
+      const v = Math.max(U(i, j), 0.02), z = extrude ? half : 2 * Math.sqrt(v) * S.depth, gx = (U(i + 1, j) - U(i - 1, j)) / 2, gy = (U(i, j + 1) - U(i, j - 1)) / 2;
+      map[a] = extrude ? add(i, j, side * z, 0, 0, side) : add(i, j, side * z, -gx * S.depth, -gy * S.depth, side * Math.sqrt(v));
+      inner(U(i, j));
     }
     return map[a];
   };
-  const edge = (i0, j0, i1, j1) => {   // where the outline crosses a grid edge
-    const a = j0 * GW + i0, b = j1 * GW + i1, key = Math.min(a, b) * 2 + (j0 === j1 ? 0 : 1);
+  const edge = (i0, j0, i1, j1, side) => {   // where the outline crosses a grid edge
+    const a = j0 * GW + i0, b = j1 * GW + i1, key = Math.min(a, b) * 4 + (j0 === j1 ? 0 : 1) + (extrude && side < 0 ? 2 : 0);
     if (!rim.has(key)) {
       const t = F[a] / (F[a] - F[b]), x = i0 + (i1 - i0) * t, y = j0 + (j1 - j0) * t;
       const i = F[a] > 0 ? i0 : i1, j = F[a] > 0 ? j0 : j1, gx = U(i + 1, j) - U(i - 1, j), gy = U(i, j + 1) - U(i, j - 1);
-      rim.set(key, add(x, y, 0, -gx, -gy, 0));
+      const v = extrude ? add(x, y, side * half, 0, 0, side) : add(x, y, 0, -gx, -gy, 0); inner(0); rim.set(key, v);
+      if (extrude) rim.set('w' + v, [x, y, -gx, -gy]);
     }
     return rim.get(key);
   };
@@ -126,16 +129,24 @@ function buildGeometry() {
     const c = [[i, j], [i, j + 1], [i + 1, j + 1], [i + 1, j]], inside = c.map(([x, y]) => F[y * GW + x] > 0);
     if (!inside.some(Boolean)) continue;
     for (const side of [1, -1]) {
-      const poly = [];
+      const poly = [], cross = [];
       for (let k = 0; k < 4; k++) {
         const [x0, y0] = c[k], [x1, y1] = c[(k + 1) % 4];
         if (inside[k]) poly.push(vert(x0, y0, side));
-        if (inside[k] !== inside[(k + 1) % 4]) poly.push(edge(x0, y0, x1, y1));
+        if (inside[k] !== inside[(k + 1) % 4]) { const v = edge(x0, y0, x1, y1, side); poly.push(v); cross.push([v, inside[k]]); }
       }
       for (let k = 1; k < poly.length - 1; k++) side > 0 ? idx.push(poly[0], poly[k], poly[k + 1]) : idx.push(poly[0], poly[k + 1], poly[k]);
+      // the outline runs from where the polygon leaves the shape to where it comes back in
+      if (extrude && side > 0) for (let n = 0; n < cross.length; n++) if (cross[n][1]) walls.push([rim.get('w' + cross[n][0]), rim.get('w' + cross[(n + 1) % cross.length][0])]);
     }
   }
+  for (const [a, b] of walls) {
+    const n = [add(a[0], a[1], half, a[2], a[3], 0), add(b[0], b[1], half, b[2], b[3], 0), add(b[0], b[1], -half, b[2], b[3], 0), add(a[0], a[1], -half, a[2], a[3], 0)];
+    for (let k = 0; k < 4; k++) inner(0);
+    idx.push(n[0], n[1], n[2], n[0], n[2], n[3]);
+  }
   const g = new THREE.BufferGeometry();
+  g.setAttribute('edge', new THREE.Float32BufferAttribute(edges, 1));
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(idx);
   return g;
 }
@@ -173,6 +184,48 @@ function backdrop(colors, blobs) {
   for (const [color, x, y, r] of blobs) { g.fillStyle = color; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
+// extruded faces, each with its own ramp: the front glows along its outline, the walls fall into black
+const blocksMat = () => new THREE.ShaderMaterial({ side: THREE.DoubleSide,
+  vertexShader: `attribute float edge; varying vec3 vN, vP; varying float vE; void main(){ vN = normal; vP = position; vE = edge; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `uniform float uHalf; varying vec3 vN, vP; varying float vE;
+    void main(){
+      vec3 n = normalize(vN), c;
+      if (abs(n.z) > 0.6) {
+        float h = clamp(vP.y * 0.45 + 0.5 - vP.x * 0.06, 0.0, 1.0);
+        c = mix(vec3(0.01, 0.04, 0.14), vec3(0.22, 0.47, 0.82), h);
+        c = mix(vec3(0.80, 0.79, 1.0), c, smoothstep(0.0, 0.16, vE));
+      } else {
+        float back = clamp(0.5 - vP.z / (2.0 * uHalf), 0.0, 1.0);
+        float side = smoothstep(-0.5, 0.7, n.y - n.x * 0.6);
+        vec3 near = mix(vec3(0.30, 0.55, 0.85), vec3(0.93, 0.91, 1.0), side);
+        vec3 mid = mix(vec3(0.03, 0.10, 0.28), vec3(0.45, 0.47, 0.92), side);
+        c = mix(near, mid, smoothstep(0.0, 0.45, back));
+        c = mix(c, vec3(0.005, 0.01, 0.04), smoothstep(0.45, 1.0, back));
+      }
+      gl_FragColor = vec4(c + (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.045, 1.0);
+    }`,
+  uniforms: { uHalf: { value: 0.3 * S.depth } } });
+// a dark form that only catches light where it turns away
+const glowMat = () => new THREE.ShaderMaterial({
+  vertexShader: `varying vec3 vN, vV; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalMatrix * normal; vV = -mv.xyz; gl_Position = projectionMatrix * mv; }`,
+  fragmentShader: `varying vec3 vN, vV;
+    void main(){
+      vec3 n = normalize(vN); float f = 1.0 - abs(dot(n, normalize(vV)));
+      vec3 c = vec3(0.025, 0.004, 0.0) + vec3(1.0, 0.28, 0.02) * pow(f, 2.2) * (0.55 + 0.45 * abs(n.x)) + vec3(1.0, 0.75, 0.45) * pow(f, 6.0) * 0.8;
+      gl_FragColor = vec4(c + (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.045, 1.0);
+    }` });
+function glowBackdrop() {
+  const c = document.createElement('canvas'); c.width = 960; c.height = 540; const g = c.getContext('2d');
+  g.fillStyle = '#0a0100'; g.fillRect(0, 0, 960, 540);
+  const r = g.createRadialGradient(480, 300, 20, 480, 300, 470); r.addColorStop(0, '#d94a05'); r.addColorStop(0.45, '#6a1800'); r.addColorStop(1, 'rgba(10,1,0,0)'); g.fillStyle = r; g.fillRect(0, 0, 960, 540);
+  g.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 17; i++) {
+    const x = 60 + i * 52, top = 120 + 130 * Math.abs(Math.sin(i * 2.3)), len = 170 + 150 * Math.abs(Math.cos(i * 1.7)), w = 9 + (i % 3) * 4;
+    const l = g.createLinearGradient(0, top, 0, top + len); l.addColorStop(0, 'rgba(255,120,20,0)'); l.addColorStop(0.2, 'rgba(255,170,80,0.95)'); l.addColorStop(1, 'rgba(255,60,0,0)');
+    g.fillStyle = l; g.filter = 'blur(9px)'; g.fillRect(x, top, w * 1.6, len); g.filter = 'blur(2px)'; g.fillRect(x + w * 0.5, top + 12, w * 0.5, len * 0.6);
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
 const phys = (o) => new THREE.MeshPhysicalMaterial(o);
 const LOOKS = {
   Glass: { env: night, bg: backdrop(['#05050a', '#0a0712'], [['#ff5a1f', 620, 330, 110], ['#6a3dff', 330, 230, 120], ['#ff2f7d', 480, 390, 70]]),
@@ -180,6 +233,8 @@ const LOOKS = {
   Chrome: { env: metal, bg: new THREE.Color('#000000'), mat: () => phys({ color: '#e9e9ee', metalness: 1, roughness: 0.07, iridescence: 0.35, iridescenceIOR: 1.5, iridescenceThicknessRange: [200, 520] }) },
   Pearl: { env: pastel, bg: new THREE.Color('#141118'), mat: () => phys({ color: '#ffffff', roughness: 0.14, metalness: 0.65, clearcoat: 1, clearcoatRoughness: 0.08, iridescence: 1, iridescenceIOR: 1.7, iridescenceThicknessRange: [180, 620] }) },
   Lacquer: { env: day, bg: new THREE.Color('#efece6'), mat: () => phys({ color: '#050506', roughness: 0.09, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 0.9 }) },
+  Blocks: { env: night, bg: new THREE.Color('#000000'), extrude: true, tilt: [0.5, -0.55], mat: () => blocksMat() },
+  Glow: { env: night, bg: glowBackdrop(), mat: () => glowMat() },
   Particles: { env: night, bg: new THREE.Color('#030306'), particles: true },
 };
 
@@ -218,7 +273,8 @@ function particles(geo) {
 
 let object = null, geometry = null;
 function rebuild(shape = true) {
-  if (shape || !geometry) { geometry?.dispose(); geometry = buildGeometry(); }
+  const ex = !!LOOKS[S.look].extrude;
+  if (shape || !geometry || geometry.userData.extrude !== ex) { geometry?.dispose(); geometry = buildGeometry(ex); geometry.userData.extrude = ex; }
   if (object) { root.remove(object); if (object.geometry !== geometry) object.geometry.dispose(); object.material.dispose(); }
   const look = LOOKS[S.look];
   scene.background = look.bg; scene.environment = look.env;
@@ -242,7 +298,8 @@ canvas.addEventListener('pointerup', () => { drag = null; });
 function frame(now) {
   time += last ? Math.min((now - last) / 1000, 0.1) * S.motion : 0; last = now;
   uniforms.uTime.value = time; uniforms.uAmp.value = 0.3 + S.motion * 0.7;
-  root.rotation.set(pitch + Math.sin(time * 0.31) * 0.1, yaw + Math.sin(time * 0.45) * 0.32, 0);
+  const tilt = LOOKS[S.look].tilt || [0, 0];
+  root.rotation.set(tilt[0] + pitch + Math.sin(time * 0.31) * 0.1, tilt[1] + yaw + Math.sin(time * 0.45) * 0.32, 0);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }

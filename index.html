@@ -238,6 +238,7 @@ function setU(pr, name, v) {
   const l = uni(pr, name); if (l === null) return;
   if (typeof v === 'number') gl.uniform1f(l, v);
   else if (v.length === 2) gl.uniform2fv(l, v);
+  else if (v.length === 4) gl.uniform4fv(l, v);
   else if (v.length === 3) gl.uniform3fv(l, v);
 }
 function setI(pr, name, v) { const l = uni(pr, name); if (l !== null) gl.uniform1i(l, v); }
@@ -430,6 +431,7 @@ function inflate() {
 
 const FINAL_SRC = `
 uniform sampler2D uM, uSd, uF, uLut, uG, uDome;
+uniform vec4 uBox;
 uniform int uExact, uNB; uniform vec3 uBalls[128]; uniform vec2 uE[128]; uniform float uK;
 uniform float uFlat, uLight, uBloom, uSoftPx, uDirAmt, uDirAng, uContrast;
 uniform vec3 uRimCol;
@@ -526,11 +528,6 @@ vec3 hex(int h){ return vec3((h >> 16) & 255, (h >> 8) & 255, h & 255) / 255.0; 
 // ramps read off the reference pictures
 vec3 ringRamp(float x){ vec3 c = hex(0xff4600); STOP(c,0.02,0.13,hex(0xff7a00)); STOP(c,0.14,0.30,hex(0xffa30f)); STOP(c,0.30,0.47,hex(0xe4b56e));
   STOP(c,0.44,0.62,hex(0x93b39b)); STOP(c,0.62,0.78,hex(0x5b8076)); STOP(c,0.76,0.90,hex(0x17302f)); STOP(c,0.90,1.0,hex(0x0d2024)); return c; }
-vec3 filmRamp(float v){ float x = fract(v); vec3 c = hex(0xffb3c6); STOP(c,0.06,0.18,hex(0xff4fd8)); STOP(c,0.20,0.29,hex(0xc000d8)); STOP(c,0.30,0.37,hex(0x2208e0));
-  STOP(c,0.39,0.48,hex(0x10a8ff)); STOP(c,0.50,0.60,hex(0x9be8e0)); STOP(c,0.62,0.70,hex(0xd4e58a)); STOP(c,0.72,0.79,hex(0xffa46a)); STOP(c,0.81,0.86,hex(0xff2a6a));
-  STOP(c,0.88,1.0,hex(0xffb3c6)); return c; }
-vec3 oilRamp(float v){ float x = fract(v); vec3 c = hex(0x0b0201); STOP(c,0.22,0.34,hex(0x3a0300)); STOP(c,0.38,0.45,hex(0xff1a00)); STOP(c,0.47,0.55,hex(0xffc2a0));
-  STOP(c,0.58,0.66,hex(0xf2e4da)); STOP(c,0.68,0.73,hex(0x3f7dff)); STOP(c,0.73,0.77,hex(0x1a1c9a)); STOP(c,0.78,0.82,hex(0xff2500)); STOP(c,0.84,0.95,hex(0x0b0201)); return c; }
 vec3 glassRamp(float x){ vec3 c = hex(0x000000); STOP(c,0.02,0.13,hex(0x2410b0)); STOP(c,0.13,0.24,hex(0x8a6cff)); STOP(c,0.24,0.36,hex(0xffaede)); STOP(c,0.38,0.52,hex(0xff8a12));
   STOP(c,0.53,0.66,hex(0xf81400)); STOP(c,0.66,0.76,hex(0xc4004c)); STOP(c,0.74,0.84,hex(0xff86c8)); STOP(c,0.86,0.93,hex(0x3c129a)); STOP(c,0.93,1.0,hex(0x07000f)); return c; }
 vec3 flowRamp(float x){ vec3 c = hex(0xff7a18); STOP(c,0.06,0.20,hex(0xff2d52)); STOP(c,0.22,0.34,hex(0xff9406)); STOP(c,0.34,0.46,hex(0xff4a50)); STOP(c,0.46,0.62,hex(0x12aebc));
@@ -541,17 +538,11 @@ float panel(vec3 R, vec2 c, vec2 half_, float soft, float ang){
   vec2 d = R.xy - c; float s = sin(ang), k = cos(ang); d = mat2(k, -s, s, k) * d;
   vec2 q = abs(d) - half_; return 1.0 - smoothstep(-soft, soft, max(q.x, q.y));
 }
-// dark studio with long coloured strips, for the black lacquer
-vec3 oilEnv(vec3 R){
-  vec3 c = mix(hex(0x070101), hex(0x2a0200), smoothstep(-0.2, -0.9, R.y));
-  c = mix(c, hex(0xff1600), panel(R, vec2(-0.05, 0.50), vec2(0.95, 0.17), 0.16, -0.55));
-  c = mix(c, hex(0xffcdb2), panel(R, vec2(-0.02, 0.52), vec2(0.72, 0.06), 0.10, -0.55));
-  c += hex(0x2a55ff) * panel(R, vec2(0.10, 0.74), vec2(0.8, 0.012), 0.06, -0.55);
-  c = mix(c, hex(0xffb21a), panel(R, vec2(-0.25, -0.66), vec2(0.62, 0.025), 0.07, -0.35) * 0.95);
-  c += hex(0x0f8a3a) * panel(R, vec2(-0.20, -0.56), vec2(0.55, 0.012), 0.06, -0.35);
-  c = mix(c, hex(0xff2200), panel(R, vec2(0.72, -0.05), vec2(0.07, 0.55), 0.14, 0.25));
-  return c;
-}
+// colour stops for the geometric gradients
+vec3 fanRamp(float x){ vec3 c = hex(0xffa21f); STOP(c,0.02,0.30,hex(0xff4a2a)); STOP(c,0.22,0.48,hex(0xff0a78)); STOP(c,0.46,0.70,hex(0xffa6f4));
+  STOP(c,0.68,0.90,hex(0x4a74ff)); STOP(c,0.90,1.18,hex(0x17182a)); return c; }
+vec3 sweepRamp(float x){ vec3 c = hex(0x34332f); STOP(c,0.00,0.22,hex(0x55544d)); STOP(c,0.18,0.42,hex(0xa9a99d)); STOP(c,0.40,0.47,hex(0xfbfbf0));
+  STOP(c,0.50,0.72,hex(0xe6e6da)); STOP(c,0.72,1.0,hex(0x9d9e93)); return c; }
 float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 
 void main(){
@@ -658,6 +649,47 @@ void main(){
       float ink = smoothstep(mix(0.72, 0.28, hgt) - aaw, mix(0.72, 0.28, hgt) + aaw, tri);
       col = mix(hex(0x10100f), hex(0xf4efe4), ink);
       col = mix(col, hex(0x10100f), 1.0 - smoothstep(1.2 - aaPx, 1.2 + aaPx, inPx));
+    } else if (uMat == 12 || uMat == 13) {   // fan and sweep: polar coordinates around a point under the shape
+      vec2 p = uv * vec2(uAspect, 1.0), lo = uBox.xy * vec2(uAspect, 1.0), hi = uBox.zw * vec2(uAspect, 1.0);
+      vec2 org = vec2((lo.x + hi.x) * 0.5, hi.y + (hi.y - lo.y) * 0.04), d = p - org;
+      float R = max(length(vec2((hi.x - lo.x) * 0.5, hi.y - lo.y)), 0.05), r = length(d) / R, a = atan(d.x, -d.y);
+      if (uMat == 12) {
+        float w = a / 0.27 + 0.5 + sin(tt * 0.5) * 0.35, fx = fract(w);
+        float petal = 0.78 + 0.36 * pow(max(sin(3.14159 * fx), 0.0), 0.6);
+        col = fanRamp(clamp(r / petal, 0.0, 1.2));
+        float side = smoothstep(0.0, 0.75, fx);
+        col *= 0.80 + 0.20 * side;
+      } else {
+        // opened to the width of the artwork, so a long word gets the whole turn
+        vec2 ds = p - vec2(org.x, hi.y + (hi.x - lo.x) * 0.16);
+        float reach = atan((hi.x - lo.x) * 0.5, max((hi.x - lo.x) * 0.16 + (hi.y - lo.y) * 0.5, 0.05));
+        float x = abs(atan(ds.x, -ds.y) + 0.08 * sin(tt * 0.4)) / max(reach, 0.3);
+        col = sweepRamp(clamp(x, 0.0, 1.0));
+        r = length(ds) / R;
+        col = mix(col, hex(0xb4b5aa), 1.0 - smoothstep(0.0, 0.22, r));
+      }
+    } else if (uMat == 14) {    // arches: the outline repeated inward, each step lit at its edge and shaded under the next
+      float bw = max(uDepthPx / 3.2, 6.0);
+      float x = inPx / bw - tt * 0.35, fx = fract(x), w = fwidth(inPx / bw);
+      vec2 gn = vec2(dFdx(inPx), -dFdy(inPx)); gn /= max(length(gn), 1e-4);
+      float lit = 0.5 + 0.5 * dot(gn, normalize(vec2(0.6, 0.8)));
+      vec3 light = mix(hex(0x5b4fe0), hex(0x9c8cff), lit), mid = hex(0x4a3fc4), dark = mix(hex(0x070638), hex(0x17127a), lit);
+      col = mix(light, mid, smoothstep(0.0, 0.45, fx));
+      col = mix(col, dark, smoothstep(0.45, 1.0, fx));
+      col = mix(col, light, smoothstep(1.0 - w * 1.2, 1.0, fx));
+    } else if (uMat == 15) {    // haze: a few soft pools of colour, sprayed with grain
+      vec2 p = uv * vec2(uAspect, 1.0), lo = uBox.xy * vec2(uAspect, 1.0), sz = (uBox.zw - uBox.xy) * vec2(uAspect, 1.0);
+      vec2 j = vec2(hash12(gl_FragCoord.xy), hash12(gl_FragCoord.yx + 41.0)) - 0.5;
+      vec2 q = (p - lo) / max(sz, vec2(0.05)) + j * 0.07;
+      vec3 sum = hex(0x25291f) * 0.12; float wsum = 0.12;
+      vec2 c0 = vec2(0.22, 0.62) + 0.10 * vec2(sin(tt * 0.7), cos(tt * 0.6)), c1 = vec2(0.52, 0.30) + 0.08 * vec2(cos(tt * 0.5), sin(tt * 0.8));
+      vec2 c2 = vec2(0.82, 0.66) + 0.09 * vec2(sin(tt * 0.6 + 2.0), cos(tt * 0.7 + 1.0)), c3 = vec2(0.90, 0.12), c4 = vec2(0.08, 0.05), c5 = vec2(0.55, 1.05);
+      vec2 sc = vec2(max(sz.x / max(sz.y, 0.05), 1.0) * 0.55, 1.0);
+      #define POOL(c, k, v) { vec2 dd2 = (q - c) * sc; float wt = exp(-dot(dd2, dd2) / k); sum += v * wt; wsum += wt; }
+      POOL(c0, 0.09, hex(0xf0a875)) POOL(c1, 0.07, hex(0x1b1f19)) POOL(c2, 0.11, hex(0xe8733a)) POOL(c3, 0.12, hex(0x9fc0d8)) POOL(c4, 0.10, hex(0xd8d3c4)) POOL(c5, 0.14, hex(0x5f8a48))
+      col = sum / wsum;
+      col += (hash12(gl_FragCoord.xy + 7.0) - 0.5) * 0.17;
+      col = mix(uGround, col, smoothstep(-2.0, 14.0, inPx + (hash12(gl_FragCoord.xy + 3.0) - 0.5) * 16.0));
     } else if (uMat >= 5) {
       // normal of the inflated solid; n is proportional to (-grad u, sqrt u), which stays finite at the rim
       vec2 dx = vec2(1.5 / simSz.x, 0.0), dy = vec2(0.0, 1.5 / simSz.y);
@@ -671,21 +703,7 @@ void main(){
       N = normalize(N + vec3(sw * 0.07 * (0.35 + 0.65 * N.z), 0.0));
       vec3 V = vec3(0.0, 0.0, 1.0), Rf = reflect(-V, N);
       float F0 = pow(1.0 - clamp(N.z, 0.0, 1.0), 3.0);
-      if (uMat == 5) {          // film: interference colours, thickness drains downward and crowds at the rim
-        float ph = 0.42 * dot(pa, vec2(0.55, 1.0)) + 0.85 * F0 + 0.34 * N.x - 0.22 * N.y + 0.10 * sw.x - tt * 0.05;
-        col = filmRamp(ph);
-        col = mix(hex(0xe9e6ee), col, 0.12 + 0.88 * smoothstep(0.04, 0.6, F0 + 0.12 * sw.y));
-        col *= 0.42 + 0.58 * smoothstep(-0.85, 0.45, dot(N.xy, vec2(-0.55, -0.83)));
-        float hi = panel(Rf, vec2(-0.28, -0.62), vec2(0.55, 0.07), 0.22, -0.45);
-        col = mix(col, vec3(1.0, 0.97, 0.98), hi * 0.8);
-        col += filmRamp(ph * 2.5 + 0.2) * F0 * F0 * 0.7;
-      } else if (uMat == 6) {   // oil: black lacquer, everything you see is a reflection
-        float d = 0.012 + 0.05 * F0;
-        col = vec3(oilEnv(normalize(Rf + vec3(d, d, 0.0))).r, oilEnv(Rf).g, oilEnv(normalize(Rf - vec3(d, d, 0.0))).b);
-        col += (0.55 + 0.45 * cos(6.28318 * (N.x * 0.6 + N.y * 0.4 + vec3(0.0, 0.33, 0.67)))) * smoothstep(0.55, 0.95, F0) * 0.55;
-        // thin strokes face the camera too little of the studio: give them one broad red and cream reflection
-        col += mix(hex(0xff1a00), hex(0xffd2bc), smoothstep(0.55, 0.9, N.z)) * thin * smoothstep(0.1, 0.9, 0.5 + 0.5 * snoise(pa * 2.2 + vec2(tt * 0.2, 0.0))) * smoothstep(0.35, 0.8, N.z) * 0.85;
-      } else if (uMat == 7) {   // glass: one broad sweep of colour wrapped round the form, black where it turns away
+      if (uMat == 7) {          // glass: one broad sweep of colour wrapped round the form, black where it turns away
         float g = 0.50 + dot(N.xy, vec2(-0.34, 0.40)) + (pa.y - 0.5) * 0.50 + (pa.x - 0.5 * uAspect) * 0.20 + 0.04 * sw.y;
         col = glassRamp(clamp(g, 0.0, 1.0));
         col *= mix(1.0, 0.45, smoothstep(0.55, 1.0, F0));
@@ -715,11 +733,9 @@ void main(){
   float shm = bicubic(uM, uv - uShadowOff).r;
   bg = mix(bg, uGround * vec3(0.66, 0.62, 0.6), smoothstep(uThr - 0.18, uThr + 0.22, shm) * uShadow);
   if (uMat == 4 || uMat >= 9) bg = uGround;
-  if (uMat >= 5 && uMat < 9) {
+  if (uMat == 7 || uMat == 8) {
     bg = uGround;
-    if (uMat == 5) bg += hex(0x14101c) * clamp(gl.a * 0.9, 0.0, 1.0);
-    else if (uMat == 6) bg += hex(0x2a0300) * clamp(gl.a * 0.7, 0.0, 1.0);
-    else if (uMat == 7) bg += hex(0x3a0a50) * clamp(gl.a * 0.55, 0.0, 1.0);
+    if (uMat == 7) bg += hex(0x3a0a50) * clamp(gl.a * 0.55, 0.0, 1.0);
     else {
       bg = mix(bg, hex(0x10304c), clamp(gl.a * 1.5, 0.0, 1.0));
       bg = mix(bg, hex(0x7a2a30), smoothstep(0.35, 0.95, gl.a));
@@ -1010,7 +1026,7 @@ function render() {
     let mx = 0; for (let i = 0; i < 144; i++) mx = Math.max(mx, maxBuf[i * 4]);
     autoD = autoInit ? autoD + (mx - autoD) * 0.35 : mx; autoInit = true;
   }
-  if (S.mat >= 5 && S.mat <= 8) inflate();
+  if (S.mat === 7 || S.mat === 8) inflate();
   // 3. soften the distance field into a pillow
   blur(T.sd.tex, T.field, S.soft * k);
   // 4. shade the body at sim size and blur it into a glow
@@ -1020,6 +1036,23 @@ function render() {
   }
   // 5. final shading at canvas resolution
   pass(FINAL, null, () => finalUniforms(FINAL, canvas.width, canvas.height), canvas.width, canvas.height);
+}
+// bounds of the artwork in 0..1, for gradients that are built around it
+const boxCv = document.createElement('canvas'); boxCv.width = 96; boxCv.height = 54;
+const boxG = boxCv.getContext('2d', { willReadFrequently: true });
+let boxVal = [0.2, 0.2, 0.8, 0.8], boxAt = -99;
+function shapeBox() {
+  if (Math.abs(frame - boxAt) < 6 && !dirty) return boxVal;
+  boxAt = frame;
+  let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
+  const add = (a, b, c, d) => { x0 = Math.min(x0, a); y0 = Math.min(y0, b); x1 = Math.max(x1, c); y1 = Math.max(y1, d); };
+  if (S.source === 'balls') { for (const b of S.balls) if (!b.hole) add((b.x - b.r) / W, (b.y - b.r) / H, (b.x + b.r) / W, (b.y + b.r) / H); }
+  else {
+    boxG.drawImage(rc.canvas, 0, 0, 96, 54); const d = boxG.getImageData(0, 0, 96, 54).data;
+    for (let y = 0; y < 54; y++) for (let x = 0; x < 96; x++) if (d[(y * 96 + x) * 4] > 60) add(x / 96, y / 54, (x + 1) / 96, (y + 1) / 54);
+  }
+  if (x1 > x0) boxVal = [x0, y0, x1, y1];
+  return boxVal;
 }
 function finalUniforms(F, rw, rh) {
   const k = SW / W;
@@ -1037,6 +1070,7 @@ function finalUniforms(F, rw, rh) {
   bindTex(F, 6, 'uDome', T.dome.tex); bindTex(F, 5, 'uSm', T.smear.tex); setI(F, 'uSmearOn', S.points.some((q) => q.type === 'smear') ? 1 : 0); setU(F, 'uFringe', hex3(S.fringe));
   const exact = S.source === 'balls' && !S.points.length; setI(F, 'uExact', exact ? 1 : 0);
   if (exact) { gl.uniform3fv(uni(F, 'uBalls[0]'), ballBuf); gl.uniform2fv(uni(F, 'uE[0]'), ballE); setI(F, 'uNB', effCount); setU(F, 'uK', curBlend() * k); }
+  if (S.mat >= 12) setU(F, 'uBox', shapeBox());
   setI(F, 'uMat', S.mat); setU(F, 'uEnv', S.env); setU(F, 'uTint', S.tint);
   setU(F, 'uShadow', S.shadow); setU(F, 'uShadowOff', [S.shadowDist * 0.55 / W, S.shadowDist * 0.83 / H]);
   setU(F, 'uDirAmt', S.dirAmt); setU(F, 'uDirAng', S.dirAng); setU(F, 'uContrast', S.contrast);
@@ -1623,12 +1657,14 @@ const STYLE_BASE = { mat: 0, env: 0, tint: 0, look: 'gradient', rampMode: 'prese
   cursor: 120, drift: 28, spread: 1, fit: 0.7, size: 430 };
 const STYLES = {
   Mono: { s: { look: 'mono', ground: '#ffffff', ink: '#0a0a0a', flat3d: 0, warpAmt: 0, grain: 0, gooBlur: 14, gloss: 0, rim: 0 } },
+  Fan: { s: { mat: 12, ground: '#f4f1ea', grain: 0.04, warpAmt: 0, bloom: 0, depthAuto: true, depthFrac: 1.0, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
+  Sweep: { s: { mat: 13, ground: '#121211', grain: 0.05, warpAmt: 0, bloom: 0, depthAuto: true, depthFrac: 1.0, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
+  Arches: { s: { mat: 14, ground: '#f1eee6', grain: 0.07, warpAmt: 0, bloom: 0, depthAuto: true, depthFrac: 1.0, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
+  Haze: { s: { mat: 15, ground: '#efe9dc', grain: 0.05, warpAmt: 0, bloom: 0, depthAuto: true, depthFrac: 1.0, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
   Contour: { s: { mat: 9, ground: '#f1e9d8', warpAmt: 0, grain: 0, bloom: 0, depthAuto: true, depthFrac: 1.0, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
   Halftone: { s: { mat: 10, ground: '#f4efe4', warpAmt: 0, grain: 0, bloom: 0, depthAuto: true, depthFrac: 1.0, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
   Stripes: { s: { mat: 11, ground: '#f4efe4', warpAmt: 0, grain: 0, bloom: 0, depthAuto: true, depthFrac: 1.0, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
   Ring: { s: { mat: 4, ground: '#ede3c4', warpAmt: 0.3, grain: 0.09, bloom: 0, bloomSize: 110, flat3d: 1, warpScale: 0.7, octaves: 2, depthAuto: true, depthFrac: 1.0, round: 0.9, relief: 1.4, soft: 14, gain: 1, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
-  Film: { s: { mat: 5, ground: '#000000', warpAmt: 0.3, grain: 0.015, bloom: 1, bloomSize: 90, flat3d: 1, warpScale: 0.7, octaves: 2, depthAuto: true, depthFrac: 1.0, round: 0.9, relief: 1.4, soft: 14, gain: 1, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
-  Oil: { s: { mat: 6, ground: '#000000', warpAmt: 0.3, grain: 0.02, bloom: 1, bloomSize: 110, flat3d: 1, warpScale: 0.7, octaves: 2, depthAuto: true, depthFrac: 1.0, round: 0.9, relief: 1.4, soft: 14, gain: 1, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
   Glass: { s: { mat: 7, ground: '#000000', warpAmt: 0.3, grain: 0.02, bloom: 1, bloomSize: 100, flat3d: 1, warpScale: 0.7, octaves: 2, depthAuto: true, depthFrac: 1.0, round: 0.9, relief: 1.4, soft: 14, gain: 1, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
   Flow: { s: { mat: 8, ground: '#020207', warpAmt: 0.3, grain: 0.06, bloom: 1, bloomSize: 170, flat3d: 1, warpScale: 0.7, octaves: 2, depthAuto: true, depthFrac: 1.0, round: 0.9, relief: 1.4, soft: 14, gain: 1, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
   Thermal: { palette: 'thermal', s: { warpAmt: 0.1, warpScale: 0.6, octaves: 2, gloss: 0.2, rim: 0.15 } },
