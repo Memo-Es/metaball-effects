@@ -394,6 +394,15 @@ void main(){
 }`);
 const COPY = program(HEAD + `uniform sampler2D uU; out vec4 o; void main(){ o = texelFetch(uU, ivec2(gl_FragCoord.xy), 0); }`);
 let domeLv = [];
+const floatLinear = gl.getExtension('OES_texture_float_linear');
+function makeDomeTarget(w, h) {
+  if (!floatLinear) return makeTarget(w, h);
+  const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, w, h, 0, gl.RGBA, gl.FLOAT, null);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  const fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  return { tex, fbo, w, h };
+}
 function solveTarget(w, h) {
   const make = () => { const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, w, h, 0, gl.RGBA, gl.FLOAT, null);
@@ -404,7 +413,7 @@ function solveTarget(w, h) {
 }
 function allocDome() {
   for (const l of domeLv) for (const x of l.pair) { gl.deleteTexture(x.tex); gl.deleteFramebuffer(x.fbo); }
-  domeLv = [[16, 90], [8, 60], [4, 40], [2, 30], [1, 24]].map(([cell, its]) => ({ cell, its, pair: solveTarget(Math.ceil(SW / cell), Math.ceil(SH / cell)) }));
+  domeLv = [[16, 140], [8, 90], [4, 60], [2, 40], [1, 40]].map(([cell, its]) => ({ cell, its, pair: solveTarget(Math.ceil(SW / cell), Math.ceil(SH / cell)) }));
 }
 function inflate() {
   let prev = null;
@@ -631,22 +640,41 @@ void main(){
       vec3 pal[4] = vec3[4](hex(0x10100f), hex(0xff4a12), hex(0xf1e9d8), hex(0x1f4fd8));
       col = mix(pal[a1], pal[a0], smoothstep(0.0, 2.0 * w, fx));
       col = mix(pal[0], col, smoothstep(0.0, 2.0 * w, inPx / max(uDepthPx / 4.6, 4.0) - 0.16));
+    } else if (uMat == 10) {    // halftone: a rotated screen whose dots swell toward the edge (Book of Shaders, patterns)
+      float cell = uRes.x / 120.0;
+      vec2 g = mat2(0.866, 0.5, -0.5, 0.866) * gl_FragCoord.xy / cell;
+      vec2 ctr = fract(g) - 0.5;
+      float e = clamp(inPx / max(uDepthPx * 0.85, 1.0), 0.0, 1.0);
+      float sweep = 0.5 + 0.5 * sin(uv.x * 5.0 - uv.y * 3.0 + tt * 1.5);
+      float rad = mix(0.74, 0.12, pow(e, 0.7)) * (0.82 + 0.3 * sweep);
+      float dist = length(ctr), aad = fwidth(dist) * 0.8;
+      col = mix(uGround, mix(hex(0x1b2fd1), hex(0xff3d10), smoothstep(0.25, 0.75, uv.y + 0.12 * sin(tt))), 1.0 - smoothstep(rad - aad, rad + aad, dist));
+    } else if (uMat == 11) {    // stripes: straight rules that bend as they climb the volume
+      float e = clamp(inPx / max(uDepthPx, 1.0), 0.0, 1.0);
+      float hgt = sqrt(max(e * (2.0 - e), 0.0));
+      float v = (gl_FragCoord.y / uRes.y) * 46.0 + hgt * 5.5 + 0.5 * sin(uv.x * 6.0 + tt) - tt * 1.2;
+      float tri = abs(fract(v) - 0.5) * 2.0, aaw = fwidth(v) * 1.6;
+      float ink = smoothstep(mix(0.72, 0.28, hgt) - aaw, mix(0.72, 0.28, hgt) + aaw, tri);
+      col = mix(hex(0x10100f), hex(0xf4efe4), ink);
+      col = mix(col, hex(0x10100f), 1.0 - smoothstep(1.2 - aaPx, 1.2 + aaPx, inPx));
     } else if (uMat >= 5) {
       // normal of the inflated solid; n is proportional to (-grad u, sqrt u), which stays finite at the rim
       vec2 dx = vec2(1.5 / simSz.x, 0.0), dy = vec2(0.0, 1.5 / simSz.y);
       float u0 = max(bicubic(uDome, uv).r, 0.0);
       vec2 gu = vec2(bicubic(uDome, uv + dx).r - bicubic(uDome, uv - dx).r, bicubic(uDome, uv + dy).r - bicubic(uDome, uv - dy).r) / 3.0;
-      vec3 N = normalize(vec3(-gu, sqrt(u0) + 0.35));
+      float thin = 1.0 - smoothstep(30.0, 110.0, uDepthPx);
+      vec3 N = normalize(vec3(-gu * mix(1.0, 0.55, thin), sqrt(u0) + 0.35));
       vec2 pa = uv * vec2(uAspect, 1.0);
       // a slow swell of the surface, so reflections flow instead of sitting still
       vec2 sw = vec2(snoise(pa * 1.3 + vec2(tt * 0.18, 3.0)), snoise(pa * 1.3 + vec2(7.0, -tt * 0.15)));
-      N = normalize(N + vec3(sw * 0.22 * (0.35 + 0.65 * N.z), 0.0));
+      N = normalize(N + vec3(sw * 0.07 * (0.35 + 0.65 * N.z), 0.0));
       vec3 V = vec3(0.0, 0.0, 1.0), Rf = reflect(-V, N);
       float F0 = pow(1.0 - clamp(N.z, 0.0, 1.0), 3.0);
       if (uMat == 5) {          // film: interference colours, thickness drains downward and crowds at the rim
         float ph = 0.42 * dot(pa, vec2(0.55, 1.0)) + 0.85 * F0 + 0.34 * N.x - 0.22 * N.y + 0.10 * sw.x - tt * 0.05;
         col = filmRamp(ph);
-        col *= 0.30 + 0.70 * smoothstep(-0.85, 0.35, dot(N.xy, vec2(-0.55, -0.83)));
+        col = mix(hex(0xe9e6ee), col, 0.12 + 0.88 * smoothstep(0.04, 0.6, F0 + 0.12 * sw.y));
+        col *= 0.42 + 0.58 * smoothstep(-0.85, 0.45, dot(N.xy, vec2(-0.55, -0.83)));
         float hi = panel(Rf, vec2(-0.28, -0.62), vec2(0.55, 0.07), 0.22, -0.45);
         col = mix(col, vec3(1.0, 0.97, 0.98), hi * 0.8);
         col += filmRamp(ph * 2.5 + 0.2) * F0 * F0 * 0.7;
@@ -654,6 +682,8 @@ void main(){
         float d = 0.012 + 0.05 * F0;
         col = vec3(oilEnv(normalize(Rf + vec3(d, d, 0.0))).r, oilEnv(Rf).g, oilEnv(normalize(Rf - vec3(d, d, 0.0))).b);
         col += (0.55 + 0.45 * cos(6.28318 * (N.x * 0.6 + N.y * 0.4 + vec3(0.0, 0.33, 0.67)))) * smoothstep(0.55, 0.95, F0) * 0.55;
+        // thin strokes face the camera too little of the studio: give them one broad red and cream reflection
+        col += mix(hex(0xff1a00), hex(0xffd2bc), smoothstep(0.55, 0.9, N.z)) * thin * smoothstep(0.1, 0.9, 0.5 + 0.5 * snoise(pa * 2.2 + vec2(tt * 0.2, 0.0))) * smoothstep(0.35, 0.8, N.z) * 0.85;
       } else if (uMat == 7) {   // glass: one broad sweep of colour wrapped round the form, black where it turns away
         float g = 0.50 + dot(N.xy, vec2(-0.34, 0.40)) + (pa.y - 0.5) * 0.50 + (pa.x - 0.5 * uAspect) * 0.20 + 0.04 * sw.y;
         col = glassRamp(clamp(g, 0.0, 1.0));
@@ -683,13 +713,11 @@ void main(){
   vec3 bg = mix(uGround, halo, clamp(gl.a * uBloom, 0.0, 1.0));
   float shm = bicubic(uM, uv - uShadowOff).r;
   bg = mix(bg, uGround * vec3(0.66, 0.62, 0.6), smoothstep(uThr - 0.18, uThr + 0.22, shm) * uShadow);
-  if (uMat == 4 || uMat == 9) bg = uGround;
+  if (uMat == 4 || uMat >= 9) bg = uGround;
   if (uMat >= 5 && uMat < 9) {
     bg = uGround;
-    if (uMat == 5) {            // a second, soft colored body behind the film
-      float g2 = texture(uG, uv - vec2(0.035, 0.075)).a;
-      bg += mix(hex(0xff0038), hex(0x2a10a8), smoothstep(0.55, 0.85, uv.x)) * smoothstep(0.02, 0.5, g2) * 0.85;
-    } else if (uMat == 6) bg += hex(0x2a0300) * clamp(gl.a * 0.7, 0.0, 1.0);
+    if (uMat == 5) bg += hex(0x14101c) * clamp(gl.a * 0.9, 0.0, 1.0);
+    else if (uMat == 6) bg += hex(0x2a0300) * clamp(gl.a * 0.7, 0.0, 1.0);
     else if (uMat == 7) bg += hex(0x3a0a50) * clamp(gl.a * 0.55, 0.0, 1.0);
     else {
       bg = mix(bg, hex(0x10304c), clamp(gl.a * 1.5, 0.0, 1.0));
@@ -743,7 +771,7 @@ const rc = document.createElement('canvas').getContext('2d', { willReadFrequentl
 function allocSim() {
   SW = SIMS[S.detail]; SH = Math.round(SW * H / W);
   if (T) { for (const k in T) { gl.deleteTexture(T[k].tex); gl.deleteFramebuffer(T[k].fbo); } gl.deleteTexture(srcTex); }
-  T = { tmp: makeTarget(SW, SH), mask: makeTarget(SW, SH), ja: makeTarget(SW, SH), jb: makeTarget(SW, SH), sd: makeTarget(SW, SH), field: makeTarget(SW, SH), body: makeTarget(SW, SH), glow: makeTarget(SW, SH), warp: makeTarget(SW, SH), smear: makeTarget(SW, SH), balls: makeTarget(SW, SH), dome: makeTarget(SW, SH), maxT: makeMaxTarget() };
+  T = { tmp: makeTarget(SW, SH), mask: makeTarget(SW, SH), ja: makeTarget(SW, SH), jb: makeTarget(SW, SH), sd: makeTarget(SW, SH), field: makeTarget(SW, SH), body: makeTarget(SW, SH), glow: makeTarget(SW, SH), warp: makeTarget(SW, SH), smear: makeTarget(SW, SH), balls: makeTarget(SW, SH), dome: makeDomeTarget(SW, SH), maxT: makeMaxTarget() };
   // the JFA ping-pong must not interpolate
   for (const k of ['ja', 'jb']) { gl.bindTexture(gl.TEXTURE_2D, T[k].tex); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); }
   srcTex = makeTex(SW, SH, 'u'); allocDome();
@@ -1595,6 +1623,8 @@ const STYLE_BASE = { mat: 0, env: 0, tint: 0, look: 'gradient', rampMode: 'prese
 const STYLES = {
   Mono: { s: { look: 'mono', ground: '#ffffff', ink: '#0a0a0a', flat3d: 0, warpAmt: 0, grain: 0, gooBlur: 14, gloss: 0, rim: 0 } },
   Contour: { s: { mat: 9, ground: '#f1e9d8', warpAmt: 0, grain: 0, bloom: 0, depthAuto: true, depthFrac: 1.0, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
+  Halftone: { s: { mat: 10, ground: '#f4efe4', warpAmt: 0, grain: 0, bloom: 0, depthAuto: true, depthFrac: 1.0, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
+  Stripes: { s: { mat: 11, ground: '#f4efe4', warpAmt: 0, grain: 0, bloom: 0, depthAuto: true, depthFrac: 1.0, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
   Ring: { s: { mat: 4, ground: '#ede3c4', warpAmt: 0.3, grain: 0.09, bloom: 0, bloomSize: 110, flat3d: 1, warpScale: 0.7, octaves: 2, depthAuto: true, depthFrac: 1.0, round: 0.9, relief: 1.4, soft: 14, gain: 1, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
   Film: { s: { mat: 5, ground: '#000000', warpAmt: 0.3, grain: 0.015, bloom: 1, bloomSize: 90, flat3d: 1, warpScale: 0.7, octaves: 2, depthAuto: true, depthFrac: 1.0, round: 0.9, relief: 1.4, soft: 14, gain: 1, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
   Oil: { s: { mat: 6, ground: '#000000', warpAmt: 0.3, grain: 0.02, bloom: 1, bloomSize: 110, flat3d: 1, warpScale: 0.7, octaves: 2, depthAuto: true, depthFrac: 1.0, round: 0.9, relief: 1.4, soft: 14, gain: 1, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
