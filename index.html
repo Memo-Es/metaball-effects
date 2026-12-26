@@ -70,7 +70,7 @@ const S = {
   ramp: PALETTES.blueRed.ramp.slice(),
   look: 'gradient', rampMode: 'preset', base: '#2f7be8', ink: '#ffffff', harmony: 'single', hueShift: 0, chroma: 1,
   whiteAmt: 0, contrast: 0, bright: 0, flat3d: 1, lightAmt: 1, rimCol: '#ffffff',
-  bloom: 0, bloomSize: 110, softEdge: 0, dirAmt: 0, dirAng: 0, style: null, balls: P_BALLS.map((b) => ({ ...b })), melt: false, meltAmt: 46, meltR: 330, meltSoft: 0.7, meltX: 800, meltY: 450, meltMove: 'none', meltBoost: 1.6, sel: -1, blend: 42, newR: 60, showHandles: true, mFloat: false, mPulse: false, mOrbit: false, mMagnet: false, depthAuto: true, depthFrac: 1.0, shadow: 0, shadowDist: 20, outlineW: 5, grainSize: 1,
+  bloom: 0, bloomSize: 110, softEdge: 0, dirAmt: 0, dirAng: 0, style: null, balls: P_BALLS.map((b) => ({ ...b })), pattern: false, patType: 'sphere', patScale: 300, patDot: 0.82, patFall: 0, patRot: 0, patSpin: 0.25, patTilt: 20, patX: 0, patY: 0, patCols: 9, patRows: 9, patStagger: false, patRings: 8, patRingsR: 6, patCount: 24, patN: 90, patBlend: 3, melt: false, meltAmt: 46, meltR: 330, meltSoft: 0.7, meltX: 800, meltY: 450, meltMove: 'none', meltBoost: 1.6, sel: -1, blend: 42, newR: 60, showHandles: true, mFloat: false, mPulse: false, mOrbit: false, mMagnet: false, depthAuto: true, depthFrac: 1.0, shadow: 0, shadowDist: 20, outlineW: 5, grainSize: 1,
 };
 
 // ---------- GL setup ----------
@@ -173,19 +173,24 @@ void main(){
 }`);
 
 const BALLSDF = program(HEAD + `
-uniform vec3 uBalls[128]; uniform int uNB, uMode; uniform float uK, uThr, uSlope; out vec4 o;
+uniform vec3 uBalls[128]; uniform vec2 uE[128]; uniform int uNB, uMode; uniform float uK, uThr, uSlope; out vec4 o;
+float bd(int i, vec2 p) {          // distance to a circle or an ellipse (radial squash uE.x, angle uE.y)
+  vec3 b = uBalls[i]; vec2 e = uE[i]; vec2 q = p - b.xy; float c = cos(e.y), s = sin(e.y);
+  vec2 l = vec2(c * q.x + s * q.y, -s * q.x + c * q.y); l.x /= e.x;
+  return (length(l) - abs(b.z)) * (0.5 + 0.5 * min(e.x, 1.0));
+}
 void main(){
   vec2 p = gl_FragCoord.xy;
-  float md = 1e4, hm = 1e4; float K = max(uK, 0.01);
-  for (int i = 0; i < 128; i++) { if (i >= uNB) break; float r = uBalls[i].z; float d = length(p - uBalls[i].xy) - abs(r); if (r > 0.0) md = min(md, d); else hm = min(hm, d); }
+  float ds[128]; float md = 1e4, hm = 1e4; float K = max(uK, 0.01);
+  for (int i = 0; i < 128; i++) { if (i >= uNB) break; ds[i] = bd(i, p); if (uBalls[i].z > 0.0) md = min(md, ds[i]); else hm = min(hm, ds[i]); }
   if (md < 1e3) {                  // exponential smooth minimum: order independent, so any number of balls
     float sum = 0.0;
-    for (int i = 0; i < 128; i++) { if (i >= uNB) break; if (uBalls[i].z > 0.0) sum += exp(-(length(p - uBalls[i].xy) - uBalls[i].z - md) / K); }
+    for (int i = 0; i < 128; i++) { if (i >= uNB) break; if (uBalls[i].z > 0.0) sum += exp(-(ds[i] - md) / K); }
     md -= K * log(sum);
   }
   if (hm < 1e3) {                  // holes carve with a smooth maximum
     float a = -md, m2 = min(a, hm), sum = exp(-(a - m2) / K);
-    for (int i = 0; i < 128; i++) { if (i >= uNB) break; if (uBalls[i].z < 0.0) sum += exp(-(length(p - uBalls[i].xy) + uBalls[i].z - m2) / K); }
+    for (int i = 0; i < 128; i++) { if (i >= uNB) break; if (uBalls[i].z < 0.0) sum += exp(-(ds[i] - m2) / K); }
     sum -= exp(-(1e4 - m2) / K);
     md = -(m2 - K * log(sum));
   }
@@ -582,7 +587,7 @@ function render() {
     if (S.melt) {
       const [mx, my] = meltPos();
       blur(srcTex, T.glow, S.gooBlur * k); blur(srcTex, T.field, S.meltAmt * k);
-      pass(MELT, T.mask, () => { bindTex(MELT, 0, 'uA', T.glow.tex); bindTex(MELT, 1, 'uB', T.field.tex); setU(MELT, 'uC', [mx * k, SH - my * k]); setU(MELT, 'uR', S.meltR * k); setU(MELT, 'uSoft', S.meltSoft); });
+      pass(MELT, T.mask, () => { bindTex(MELT, 0, 'uA', T.glow.tex); bindTex(MELT, 1, 'uB', T.field.tex); setU(MELT, 'uC', [mx * k, my * k]); setU(MELT, 'uR', S.meltR * k); setU(MELT, 'uSoft', S.meltSoft); });
     } else blur(srcTex, T.mask, S.gooBlur * k);
     // 2. jump flooding on the thresholded body, two seed sets at once
     pass(JFA_INIT, T.ja, () => { bindTex(JFA_INIT, 0, 'uM', T.mask.tex); setU(JFA_INIT, 'uThr', S.thr); });
@@ -628,18 +633,55 @@ function finalUniforms(F, rw, rh) {
   setU(F, 'uDirAmt', S.dirAmt); setU(F, 'uDirAng', S.dirAng); setU(F, 'uContrast', S.contrast);
 }
 
-const ballBuf = new Float32Array(128 * 3);
+const ballBuf = new Float32Array(128 * 3), ballE = new Float32Array(128 * 2);
+const curBlend = () => (S.pattern ? S.patBlend : S.blend);
+function patBalls(tt) {
+  const out = [], cx = W / 2 + S.patX, cy = H / 2 + S.patY, R = S.patScale, rot = (S.patRot * Math.PI) / 180 + S.patSpin * tt;
+  const fall = (d) => Math.max(0.15, Math.min(2.2, 1 + S.patFall * (1 - 2 * Math.min(1, d)) * 0.9));
+  const push = (x, y, r, extra) => { if (out.length < 128) out.push({ x, y, r: Math.max(1.5, r), ...extra }); };
+  const rotp = (x, y) => [cx + x * Math.cos(rot) - y * Math.sin(rot), cy + x * Math.sin(rot) + y * Math.cos(rot)];
+  if (S.patType === 'grid') {
+    const cols = Math.max(1, S.patCols | 0), rows = Math.max(1, S.patRows | 0), sp = (2 * R) / Math.max(1, Math.max(cols, rows) - 1);
+    const dy = S.patStagger ? sp * 0.866 : sp, md = Math.hypot((cols - 1) * sp, (rows - 1) * dy) / 2 || 1;
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      const lx = (i - (cols - 1) / 2) * sp + (S.patStagger && j % 2 ? sp / 2 - sp / 4 : S.patStagger ? -sp / 4 : 0), ly = (j - (rows - 1) / 2) * dy;
+      const [x, y] = rotp(lx, ly); push(x, y, sp * 0.5 * S.patDot * fall(Math.hypot(lx, ly) / md));
+    }
+  } else if (S.patType === 'rings') {
+    const n = Math.max(2, S.patRingsR | 0), sp = R / (n - 1);
+    for (let k = 0; k < n; k++) {
+      const rad = sp * k, cnt = k === 0 ? 1 : Math.max(3, Math.round((2 * Math.PI * rad) / sp));
+      for (let i = 0; i < cnt; i++) { const a = (i / cnt) * Math.PI * 2 + (k % 2 ? Math.PI / cnt : 0), [x, y] = rotp(Math.cos(a) * rad, Math.sin(a) * rad); push(x, y, sp * 0.5 * S.patDot * fall(rad / R)); }
+    }
+  } else if (S.patType === 'spiral') {
+    const N = Math.max(4, S.patN | 0), sp = (R * 1.75) / Math.sqrt(N);
+    for (let i = 0; i < N; i++) { const rad = R * Math.sqrt((i + 0.5) / N), a = i * 2.399963, [x, y] = rotp(Math.cos(a) * rad, Math.sin(a) * rad); push(x, y, sp * 0.5 * S.patDot * fall(rad / R)); }
+  } else {   // sphere: dots on a globe, squashed along the radius toward the edge
+    const L = Math.max(3, S.patRings | 0), N = Math.max(6, S.patCount | 0), sp = Math.min((Math.PI * R) / L, (2 * Math.PI * R) / N), tilt = (S.patTilt * Math.PI) / 180, ct = Math.cos(tilt), st = Math.sin(tilt);
+    for (let j = 0; j < L; j++) {
+      const phi = Math.PI * ((j + 0.5) / L - 0.5), n = Math.max(1, Math.round(N * Math.cos(phi)));
+      for (let i = 0; i < n; i++) {
+        const lam = (i / n) * Math.PI * 2 + (j % 2 ? Math.PI / n : 0) + rot, x0 = Math.cos(phi) * Math.sin(lam), y0 = Math.sin(phi), z0 = Math.cos(phi) * Math.cos(lam);
+        const y1 = y0 * ct - z0 * st, z1 = y0 * st + z0 * ct;
+        if (z1 < 0.1) continue;
+        const px = cx + R * x0, py = cy - R * y1, d = Math.hypot(x0, y1);
+        push(px, py, sp * 0.5 * S.patDot * (0.55 + 0.45 * z1) * fall(d), { k: Math.max(0.2, z1), rot: Math.atan2(py - cy, px - cx) });
+      }
+    }
+  }
+  return out;
+}
 function effBalls() {
-  const n = Math.min(S.balls.length, 128), tt = t * S.speed; let mx = 0, my = 0;
-  for (let i = 0; i < n; i++) { mx += S.balls[i].x; my += S.balls[i].y; } mx /= n || 1; my /= n || 1;
+  const tt = t * S.speed, base = S.pattern ? patBalls(tt) : S.balls.slice(0, 128), n = base.length; let mx = 0, my = 0;
+  for (let i = 0; i < n; i++) { mx += base[i].x; my += base[i].y; } mx /= n || 1; my /= n || 1;
   const out = [];
   for (let i = 0; i < n; i++) {
-    let { x, y, r, hole } = S.balls[i];
+    let { x, y, r, hole, k, rot } = base[i];
     if (S.mOrbit) { const a = tt * 0.35, dx = x - mx, dy = y - my; x = mx + dx * Math.cos(a) - dy * Math.sin(a); y = my + dx * Math.sin(a) + dy * Math.cos(a); }
     if (S.mFloat) { const [a1, b1] = wob(i, 1.3, 0.7); x += S.drift * a1; y += S.drift * 0.8 * b1; }
     if (S.mPulse) r *= 1 + 0.14 * Math.sin(tt * 2 + i * 1.9);
     if (S.mMagnet && pointer) { const vx = pointer.x - x, vy = pointer.y - y, d = Math.hypot(vx, vy) || 1, f = Math.max(0, 1 - d / 450) * 0.4; x += vx * f; y += vy * f; }
-    out.push({ x, y, r, hole });
+    out.push({ x, y, r, hole, k, rot });
   }
   return out;
 }
@@ -674,22 +716,27 @@ function toBalls() {
   S.balls = out; S.blend = 11; S.sel = -1; S.source = 'balls'; touched(); saveBalls(); refresh();
 }
 function renderBalls(k) {
-  const eb = effBalls(); ballBuf.fill(0);
-  eb.forEach((b, i) => { ballBuf[i * 3] = b.x * k; ballBuf[i * 3 + 1] = b.y * k; ballBuf[i * 3 + 2] = (b.hole ? -b.r : b.r) * k; });
+  const eb = effBalls(); ballBuf.fill(0); ballE.fill(1);
+  eb.forEach((b, i) => { ballBuf[i * 3] = b.x * k; ballBuf[i * 3 + 1] = b.y * k; ballBuf[i * 3 + 2] = (b.hole ? -b.r : b.r) * k; ballE[i * 2] = b.k || 1; ballE[i * 2 + 1] = b.rot || 0; });
   for (const mode of [0, 1]) {
     pass(BALLSDF, mode ? T.mask : T.sd, () => {
-      gl.uniform3fv(uni(BALLSDF, 'uBalls'), ballBuf); setI(BALLSDF, 'uNB', eb.length); setI(BALLSDF, 'uMode', mode);
-      setU(BALLSDF, 'uK', S.blend * k); setU(BALLSDF, 'uThr', S.thr); setU(BALLSDF, 'uSlope', 0.025);
+      gl.uniform3fv(uni(BALLSDF, 'uBalls'), ballBuf); gl.uniform2fv(uni(BALLSDF, 'uE'), ballE); setI(BALLSDF, 'uNB', eb.length); setI(BALLSDF, 'uMode', mode);
+      setU(BALLSDF, 'uK', curBlend() * k); setU(BALLSDF, 'uThr', S.thr); setU(BALLSDF, 'uSlope', 0.025);
     });
   }
 }
 
 // ---- vector outline of the composition: marching squares on the same smooth minimum
 function sdJS(x, y, eb, k) {
-  k = Math.max(k, 0.01); let m = 1e9, hm = 1e9;
-  for (const b of eb) { const d = Math.hypot(x - b.x, y - b.y) - b.r; if (b.hole) hm = Math.min(hm, Math.hypot(x - b.x, y - b.y) - b.r); else m = Math.min(m, d); }
-  if (m < 1e8) { let sum = 0; for (const b of eb) if (!b.hole) sum += Math.exp(-(Math.hypot(x - b.x, y - b.y) - b.r - m) / k); m -= k * Math.log(sum); }
-  if (hm < 1e8) { const a = -m, m2 = Math.min(a, hm); let sum = Math.exp(-(a - m2) / k); for (const b of eb) if (b.hole) sum += Math.exp(-(Math.hypot(x - b.x, y - b.y) - b.r - m2) / k); sum -= 0; m = -(m2 - k * Math.log(sum)) ; if (hm >= 1e8) m = -a; }
+  k = Math.max(k, 0.01); let m = 1e9, hm = 1e9; const d = new Float32Array(eb.length);
+  for (let i = 0; i < eb.length; i++) {
+    const b = eb[i], q0 = x - b.x, q1 = y - b.y, ek = b.k || 1, rot = b.rot || 0, c = Math.cos(rot), sn = Math.sin(rot);
+    const lx = (c * q0 + sn * q1) / ek, ly = -sn * q0 + c * q1;
+    d[i] = (Math.hypot(lx, ly) - b.r) * (0.5 + 0.5 * Math.min(ek, 1));
+    if (b.hole) hm = Math.min(hm, d[i]); else m = Math.min(m, d[i]);
+  }
+  if (m < 1e8) { let sum = 0; for (let i = 0; i < eb.length; i++) if (!eb[i].hole) sum += Math.exp(-(d[i] - m) / k); m -= k * Math.log(sum); }
+  if (hm < 1e8) { const a = -m, m2 = Math.min(a, hm); let sum = Math.exp(-(a - m2) / k); for (let i = 0; i < eb.length; i++) if (eb[i].hole) sum += Math.exp(-(d[i] - m2) / k); m = -(m2 - k * Math.log(sum)); }
   return m;
 }
 function simplify(pts, eps) {
@@ -706,7 +753,7 @@ function simplify(pts, eps) {
 }
 function outlineSVG() {
   const g = 3, nx = Math.ceil(W / g) + 1, ny = Math.ceil(H / g) + 1, eb = effBalls(), F = new Float32Array(nx * ny);
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) F[j * nx + i] = sdJS(i * g, j * g, eb, S.blend);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) F[j * nx + i] = sdJS(i * g, j * g, eb, curBlend());
   const pts = new Map(), adj = new Map();
   const H_ = (i, j) => { const k = 'h' + i + ',' + j; if (!pts.has(k)) { const a = F[j * nx + i], b = F[j * nx + i + 1]; pts.set(k, [(i + a / (a - b)) * g, j * g]); } return k; };
   const V_ = (i, j) => { const k = 'v' + i + ',' + j; if (!pts.has(k)) { const a = F[j * nx + i], b = F[(j + 1) * nx + i]; pts.set(k, [i * g, (j + a / (a - b)) * g]); } return k; };
@@ -843,7 +890,7 @@ ov.setAttribute('viewBox', `0 0 ${W} ${H}`); ov.setAttribute('preserveAspectRati
 ov.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;touch-action:none;mix-blend-mode:difference;cursor:crosshair';
 frameEl.appendChild(ov);
 function drawOverlay() {
-  ov.replaceChildren(); ov.style.pointerEvents = S.source === 'balls' ? 'auto' : 'none';
+  ov.replaceChildren(); ov.style.pointerEvents = S.source === 'balls' && !S.pattern ? 'auto' : 'none';
   const mk = (tag, a) => { const n = document.createElementNS(NS, tag); for (const k in a) n.setAttribute(k, a[k]); ov.appendChild(n); return n; };
   if (S.melt && S.source !== 'balls' && S.showHandles) {
     const [fx, fy] = [S.meltX, S.meltY], r = S.meltR;
@@ -853,7 +900,7 @@ function drawOverlay() {
     const c1 = mk('circle', { cx: fx, cy: fy, r: 11, fill: '#fff', style: 'pointer-events:all;cursor:move' }); c1.dataset.h = 'fc';
     const c2 = mk('circle', { cx: fx + r * 0.7071, cy: fy + r * 0.7071, r: 9, fill: '#fff', style: 'pointer-events:all;cursor:nwse-resize' }); c2.dataset.h = 'fr';
   }
-  if (S.source !== 'balls' || !S.showHandles) return;
+  if (S.source !== 'balls' || !S.showHandles || S.pattern) return;
   S.balls.forEach((b, i) => {
     const on = i === S.sel;
     mk('circle', { cx: b.x, cy: b.y, r: b.r, fill: 'none', stroke: '#fff', 'stroke-width': on ? 2.5 : 1.2, 'stroke-opacity': on ? 1 : 0.55, 'stroke-dasharray': b.hole ? '2 6' : S.mFloat || S.mPulse || S.mOrbit || S.mMagnet ? '6 6' : '' });
@@ -869,7 +916,7 @@ function saveBalls() { try { localStorage.setItem('metaball-compose', JSON.strin
 ov.addEventListener('pointerdown', (e) => {
   const hh = e.target.dataset && e.target.dataset.h;
   if (hh) { ov.setPointerCapture(e.pointerId); drag = { type: hh }; e.preventDefault(); return; }
-  if (S.source !== 'balls') return;
+  if (S.source !== 'balls' || S.pattern) return;
   ov.setPointerCapture(e.pointerId); const p = fpt(e), cur = S.balls[S.sel];
   if (cur && Math.hypot(p.x - (cur.x + cur.r * 0.7071), p.y - (cur.y - cur.r * 0.7071)) < 18) { drag = { type: 'resize' }; return; }
   let hit = -1;
@@ -896,7 +943,7 @@ ov.addEventListener('pointerup', endDrag); ov.addEventListener('pointercancel', 
 ov.addEventListener('pointerleave', () => { if (!drag) pointer = null; });
 ov.addEventListener('wheel', (e) => { const b = S.balls[S.sel]; if (S.source !== 'balls' || !b) return; e.preventDefault(); b.r = Math.max(6, Math.min(600, b.r * Math.exp(-e.deltaY * 0.0015))); touched(); saveBalls(); }, { passive: false });
 document.addEventListener('keydown', (e) => {
-  if (S.source !== 'balls' || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  if (S.source !== 'balls' || S.pattern || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
   const b = S.balls[S.sel];
   if ((e.key === 'Delete' || e.key === 'Backspace') && b) { e.preventDefault(); S.balls.splice(S.sel, 1); S.sel = -1; touched(); saveBalls(); refresh(); }
   else if (e.key === 'Escape') { S.sel = -1; touched(); }
@@ -910,12 +957,36 @@ const resetP = () => { S.balls = P_BALLS.map((b) => ({ ...b })); S.blend = 42; S
 const clearBalls = () => { S.balls = []; S.sel = -1; touched(); saveBalls(); refresh(); };
 const randomBalls = () => { const n = 5 + Math.floor(Math.random() * 4); S.balls = Array.from({ length: n }, () => ({ x: 450 + Math.random() * 700, y: 220 + Math.random() * 460, r: 40 + Math.random() * 110 })); S.sel = -1; touched(); saveBalls(); refresh(); };
 const dataBox = h('textarea', { class: 'text-input', rows: 3, placeholder: 'Composition data', style: 'font-family:ui-monospace,monospace;font-size:11px' });
+const toFree = () => { S.balls = effBalls().filter((b) => !b.k || b.k > 0.5 || true).map((b) => ({ x: b.x, y: b.y, r: b.r, hole: !!b.hole })); S.pattern = false; S.sel = -1; S.blend = Math.max(S.patBlend, 4); touched(); saveBalls(); refresh(); };
+const darkInk = (dark) => { S.look = 'mono'; S.ground = dark ? '#000000' : '#ffffff'; S.ink = dark ? '#ffffff' : '#0a0a0a'; S.flat3d = 0; S.gloss = 0; S.rim = 0; S.warpAmt = 0; S.grain = 0; S.style = null; buildLut(); dirty = true; refresh(); };
+const patBox = h('div', {},
+  chips('Pattern', [{ value: 'sphere', label: 'Sphere' }, { value: 'grid', label: 'Grid' }, { value: 'rings', label: 'Rings' }, { value: 'spiral', label: 'Spiral' }], (v) => S.patType === v, (v) => set('patType', v)),
+  slider('Size', 'patScale', 80, 440, 1, fmt(0, 'px')),
+  showIf(slider('Dots around', 'patCount', 8, 44, 1, fmt(0)), () => S.patType === 'sphere'),
+  showIf(slider('Rows of dots', 'patRings', 3, 16, 1, fmt(0)), () => S.patType === 'sphere'),
+  showIf(slider('Rings', 'patRingsR', 2, 7, 1, fmt(0)), () => S.patType === 'rings'),
+  showIf(h('div', {}, slider('Columns', 'patCols', 1, 16, 1, fmt(0)), slider('Rows', 'patRows', 1, 16, 1, fmt(0)),
+    chips('Layout', [{ value: false, label: 'Square' }, { value: true, label: 'Staggered' }], (v) => S.patStagger === v, (v) => set('patStagger', v))), () => S.patType === 'grid'),
+  showIf(slider('Dots', 'patN', 12, 128, 1, fmt(0)), () => S.patType === 'spiral'),
+  slider('Dot size', 'patDot', 0.15, 1.1, 0.01, fmt(2)),
+  slider('Size falloff', 'patFall', -1, 1, 0.01, fmt(2)),
+  showIf(slider('Tilt', 'patTilt', -60, 60, 1, fmt(0, '°')), () => S.patType === 'sphere'),
+  slider('Rotate', 'patRot', -180, 180, 1, fmt(0, '°')),
+  slider('Spin', 'patSpin', -1.5, 1.5, 0.01, fmt(2)),
+  slider('Dot blend', 'patBlend', 0, 40, 0.5, fmt(1, 'px')),
+  slider('Offset X', 'patX', -500, 500, 1, fmt(0, 'px')), slider('Offset Y', 'patY', -300, 300, 1, fmt(0, 'px')),
+  h('div', { class: 'field' }, h('button', { class: 'btn', onclick: toFree }, 'Convert to freestyle')));
 const composeBox = h('div', {},
+  chips('Layout', [{ value: false, label: 'Freestyle' }, { value: true, label: 'Pattern' }], (v) => S.pattern === v, (v) => { set('pattern', v); S.sel = -1; drawOverlay(); }),
+  chips('Ink', [{ value: false, label: 'Black on white' }, { value: true, label: 'White on black' }], (v) => (S.look === 'mono' && S.ground === '#000000') === v, darkInk),
+  showIf(patBox, () => S.pattern),
+  showIf(h('div', {},
   h('div', { class: 'hint', style: 'margin:0 0 12px' }, 'Click empty space to add a ball. Drag a ball to move it, drag the white dot or scroll to resize it, Delete removes it, Alt drag duplicates, arrows nudge.'),
   slider('Blend', 'blend', 0, 160, 1, fmt(0, 'px'), { }),
   slider('New ball size', 'newR', 20, 200, 1, fmt(0, 'px')),
   chips('Handles', [{ value: true, label: 'Show' }, { value: false, label: 'Hide' }], (v) => S.showHandles === v, (v) => set('showHandles', v)),
   h('div', { class: 'field' }, h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: addBall }, 'Add'), h('button', { class: 'btn', onclick: holeBall }, 'Hole'), h('button', { class: 'btn', onclick: delBall }, 'Delete'), h('button', { class: 'btn', onclick: randomBalls }, 'Random')), h('div', { class: 'btn-row', style: 'margin-top:8px' }, h('button', { class: 'btn', onclick: resetP }, 'Reset to P'), h('button', { class: 'btn', onclick: clearBalls }, 'Clear'))),
+  ), () => !S.pattern),
   chips('Motion', [{ value: 'mFloat', label: 'Float' }, { value: 'mPulse', label: 'Pulse' }, { value: 'mOrbit', label: 'Orbit' }, { value: 'mMagnet', label: 'Magnet' }], (v) => S[v], (v) => set(v, !S[v])),
   h('div', { class: 'field' }, dataBox, h('div', { class: 'btn-row', style: 'margin-top:8px' },
     h('button', { class: 'btn', onclick: async () => { const j = JSON.stringify({ balls: S.balls.map((b) => ({ x: Math.round(b.x), y: Math.round(b.y), r: Math.round(b.r), hole: !!b.hole })), blend: S.blend }); dataBox.value = j; try { await navigator.clipboard.writeText(j); } catch (e) {} } }, 'Copy data'),
