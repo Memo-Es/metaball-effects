@@ -187,8 +187,8 @@ const $ = (id) => document.getElementById(id);
 const PALETTES = {
   blueRed: { label: 'Blue and red', ground: '#ffffff', outline: '#2f6fe0', outlineOn: false,
     ramp: ['#2f7be8', '#3b82ee', '#6d6fe0', '#c85fa0', '#ff4a38', '#ff7a2c', '#ffb12a', '#ffe9c8', '#ffffff'] },
-  thermal: { label: 'Thermal', ground: '#ffffff', outline: '#5c0d09', outlineOn: false,
-    ramp: ['#86d9a6', '#186add', '#f6da75', '#ee7a2e', '#d72f21', '#5c0d09'] },   // cool fringe to hot core
+  thermal: { label: 'Thermal', ground: '#ffffff', outline: '#2a0a45', outlineOn: false,
+    ramp: ['#cfaad6', '#6234c8', '#f1dcff', '#ff4fb8', '#e0187e', '#3f1068'] },   // fringe to core: lilac, violet, a pale edge, neon pink, plum
   bubblegum: { label: 'Bubblegum', ground: '#f3ecd9', outline: '#1b2a24', outlineOn: true,
     ramp: ['#4fb4d8', '#8fcbe9', '#f6b3cf', '#ff7aa8', '#ff9f93', '#ffc98a', '#ffe9a0'],
     s: { env: 0.6, warpAmt: 0.08, warpScale: 0.8, octaves: 2, gain: 0.82, shift: 0.0, round: 0.95, soft: 30, depthFrac: 0.95, gloss: 0.55, shin: 22, rim: 0.55, rimPow: 2.2, rimCol: '#ffffff', shade: 0.22, relief: 1.1, grain: 0.07, grainSize: 1.4, shadow: 0.38, shadowDist: 22, outlineW: 4.5, dirAmt: 0.35, dirAng: 20 } },
@@ -1864,7 +1864,7 @@ const STYLES = {
   Ring: { s: { mat: 4, ground: '#ede3c4', warpAmt: 0.3, grain: 0.09, bloom: 0, bloomSize: 110, flat3d: 1, warpScale: 0.7, octaves: 2, depthAuto: true, depthFrac: 1.0, round: 0.9, relief: 1.4, soft: 14, gain: 1, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
   Glass: { s: { mat: 7, ground: '#000000', warpAmt: 0.3, grain: 0.02, bloom: 1, bloomSize: 100, flat3d: 1, warpScale: 0.7, octaves: 2, depthAuto: true, depthFrac: 1.0, round: 0.9, relief: 1.4, soft: 14, gain: 1, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
   Flow: { s: { mat: 8, ground: '#020207', warpAmt: 0.3, grain: 0.06, bloom: 1, bloomSize: 170, flat3d: 1, warpScale: 0.7, octaves: 2, depthAuto: true, depthFrac: 1.0, round: 0.9, relief: 1.4, soft: 14, gain: 1, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
-  Thermal: { palette: 'thermal', s: { mat: 17, ground: '#ffffff', ink: '#141212', flat3d: 0, warpAmt: 0, grain: 0, bloom: 0, gloss: 0, rim: 0, shadow: 0, outlineOn: false, gooBlur: 1, cursor: 0, drift: 0, depthAuto: true } },
+  Thermal: { palette: 'thermal', s: { mat: 17, ground: '#ffffff', ink: '#220836', flat3d: 0, warpAmt: 0, grain: 0, bloom: 0, gloss: 0, rim: 0, shadow: 0, outlineOn: false, gooBlur: 1, cursor: 0, drift: 0, depthAuto: true } },
   Chrome: { s: { mat: 1, ground: '#0c0d11', tint: 0, env: 0.5, warpAmt: 0, warpScale: 0.7, octaves: 2, gooBlur: 16, depthFrac: 1.0, round: 1.0, relief: 1.5, soft: 10, grain: 0.02, shadow: 0, bloom: 0.25, bloomSize: 80 } },
   Prism: { palette: 'blueRed', s: { mat: 2, env: 0.9, ground: '#eef0f4', gain: 0.75, shift: 0.05, warpAmt: 0.08, warpScale: 0.6, octaves: 2, gooBlur: 14, depthFrac: 1.0, round: 0.9, relief: 1.3, soft: 10, gloss: 0.5, shin: 90, rim: 0.5, rimPow: 2.5, rimCol: '#ffffff', grain: 0.02, shadow: 0.22, shadowDist: 26 } },
   Bubblegum: { palette: 'bubblegum', s: {} },
