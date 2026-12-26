@@ -4,7 +4,7 @@ Letters that drift and fuse like liquid, read through a color ramp with grain. A
 
 ## Usage
 
-Serve the folder and open `index.html` (it links `../ds.css`). There is no build step. Move the pointer over the preview to add a blob that merges with the letters. Space pauses.
+Serve the folder and open `index.html` (it links `../style.css`). There is no build step. Move the pointer over the preview to add a blob that merges with the letters. Space pauses.
 
 ## How it works
 
