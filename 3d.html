@@ -226,6 +226,39 @@ function glowBackdrop() {
   }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
+const liquidMat = () => new THREE.ShaderMaterial({ uniforms,
+  vertexShader: `varying vec3 vN, vP; void main(){ vN = normalMatrix * normal; vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `uniform float uTime; varying vec3 vN, vP;
+// soft light panels in a black room, each placed by the direction it is seen in (y up)
+float lamp(vec3 r, vec3 dir, vec3 along, float len, float wid){ vec3 d = normalize(dir), u = normalize(along - d * dot(along, d)), v = cross(d, u);
+  float x = dot(r, u) / len, y = dot(r, v) / wid; return exp(-pow(x * x, 2.0) - y * y) * step(0.0, dot(r, d)); }
+vec3 hx(int h){ return vec3((h >> 16) & 255, (h >> 8) & 255, h & 255) / 255.0; }
+vec3 liquidRoom(vec3 r){
+  vec3 along = vec3(0.82, 0.57, 0.0), K = vec3(0.45, -0.62, 0.64);
+  vec3 c = hx(0x040101) + hx(0x1c0100) * smoothstep(-0.9, 0.3, dot(r, vec3(0.5, -0.82, 0.2)));
+  c = mix(c, hx(0xee1204), clamp(lamp(r, K, along, 1.15, 0.46) * 1.5, 0.0, 1.0));
+  c = mix(c, hx(0xffd9c6), clamp(lamp(r, K, along, 0.85, 0.25) * 1.5 - 0.15, 0.0, 1.0));
+  c = mix(c, hx(0x2450e8), lamp(r, vec3(0.22, -0.90, 0.37), along, 0.9, 0.11) * 0.95);
+  c += hx(0x8fd8ff) * lamp(r, vec3(0.90, -0.30, 0.30), vec3(0.3, 1.0, 0.0), 0.6, 0.045) * 0.9;
+  c = mix(c, hx(0xc81400), lamp(r, vec3(-0.45, 0.72, 0.52), along, 0.9, 0.10) * 0.9);
+  c += hx(0xff9a14) * lamp(r, vec3(-0.52, 0.82, 0.22), along, 0.9, 0.075) * 0.95;
+  c += hx(0xfff0b0) * lamp(r, vec3(-0.54, 0.84, 0.05), along, 0.8, 0.035) * 0.7;
+  c += hx(0x147a3c) * lamp(r, vec3(-0.34, 0.60, 0.72), along, 0.6, 0.05) * 0.5;
+  c += hx(0x9fe4ff) * lamp(r, vec3(-0.58, 0.78, -0.22), along, 0.9, 0.03) * 0.8;
+  return c; }
+// n: surface normal towards the viewer, y up
+vec3 liquid(vec3 n){
+  vec3 r = reflect(vec3(0.0, 0.0, -1.0), n);
+  float F = pow(1.0 - clamp(n.z, 0.0, 1.0), 2.0), k = 0.012 + 0.05 * F;
+  vec3 c = vec3(liquidRoom(normalize(r + vec3(-k, k, 0.0))).r, liquidRoom(r).g, liquidRoom(normalize(r - vec3(-k, k, 0.0))).b) * (0.95 + 0.55 * F);
+  float e = smoothstep(0.55, 0.97, 1.0 - n.z), top = smoothstep(0.25, 0.85, dot(n.xy, normalize(vec2(-0.45, 0.9)))), side = smoothstep(0.3, 0.9, dot(n.xy, normalize(vec2(1.0, -0.25))));
+  return c + e * (top * mix(vec3(1.0, 0.55, 0.08), vec3(1.0, 0.93, 0.6), smoothstep(0.8, 0.99, 1.0 - n.z)) + side * vec3(0.35, 0.75, 1.0)) * 1.1;
+}
+    void main(){
+      vec3 N = normalize(vN);
+      vec2 sw = vec2(sin(vP.x * 1.4 + vP.y * 1.0 + uTime * 0.5) * sin(vP.y * 1.8 - vP.x * 0.6 + 1.9), sin(vP.x * 1.0 - vP.y * 1.6 - uTime * 0.4 + 0.7));
+      gl_FragColor = vec4(liquid(normalize(N + vec3(sw * 0.20 * N.z, 0.0))), 1.0);
+    }` });
 const phys = (o) => new THREE.MeshPhysicalMaterial(o);
 const LOOKS = {
   Glass: { env: night, bg: backdrop(['#05050a', '#0a0712'], [['#ff5a1f', 620, 330, 110], ['#6a3dff', 330, 230, 120], ['#ff2f7d', 480, 390, 70]]),
@@ -235,6 +268,7 @@ const LOOKS = {
   Lacquer: { env: day, bg: new THREE.Color('#efece6'), mat: () => phys({ color: '#050506', roughness: 0.09, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 0.9 }) },
   Blocks: { env: night, bg: new THREE.Color('#000000'), extrude: true, tilt: [0.5, -0.55], mat: () => blocksMat() },
   Glow: { env: night, bg: glowBackdrop(), mat: () => glowMat() },
+  Liquid: { env: night, bg: new THREE.Color('#030303'), mat: () => liquidMat() },
   Particles: { env: night, bg: new THREE.Color('#030306'), particles: true },
 };
 

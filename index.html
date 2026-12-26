@@ -543,6 +543,31 @@ vec3 fanRamp(float x){ vec3 c = hex(0xffa21f); STOP(c,0.02,0.30,hex(0xff4a2a)); 
   STOP(c,0.68,0.90,hex(0x4a74ff)); STOP(c,0.90,1.18,hex(0x17182a)); return c; }
 vec3 sweepRamp(float x){ vec3 c = hex(0x34332f); STOP(c,0.00,0.22,hex(0x55544d)); STOP(c,0.18,0.42,hex(0xa9a99d)); STOP(c,0.40,0.47,hex(0xfbfbf0));
   STOP(c,0.50,0.72,hex(0xe6e6da)); STOP(c,0.72,1.0,hex(0x9d9e93)); return c; }
+// soft light panels in a black room, each placed by the direction it is seen in (y up)
+float lamp(vec3 r, vec3 dir, vec3 along, float len, float wid){ vec3 d = normalize(dir), u = normalize(along - d * dot(along, d)), v = cross(d, u);
+  float x = dot(r, u) / len, y = dot(r, v) / wid; return exp(-pow(x * x, 2.0) - y * y) * step(0.0, dot(r, d)); }
+vec3 hx(int h){ return vec3((h >> 16) & 255, (h >> 8) & 255, h & 255) / 255.0; }
+vec3 liquidRoom(vec3 r){
+  vec3 along = vec3(0.82, 0.57, 0.0), K = vec3(0.45, -0.62, 0.64);
+  vec3 c = hx(0x040101) + hx(0x1c0100) * smoothstep(-0.9, 0.3, dot(r, vec3(0.5, -0.82, 0.2)));
+  c = mix(c, hx(0xee1204), clamp(lamp(r, K, along, 1.15, 0.46) * 1.5, 0.0, 1.0));
+  c = mix(c, hx(0xffd9c6), clamp(lamp(r, K, along, 0.85, 0.25) * 1.5 - 0.15, 0.0, 1.0));
+  c = mix(c, hx(0x2450e8), lamp(r, vec3(0.22, -0.90, 0.37), along, 0.9, 0.11) * 0.95);
+  c += hx(0x8fd8ff) * lamp(r, vec3(0.90, -0.30, 0.30), vec3(0.3, 1.0, 0.0), 0.6, 0.045) * 0.9;
+  c = mix(c, hx(0xc81400), lamp(r, vec3(-0.45, 0.72, 0.52), along, 0.9, 0.10) * 0.9);
+  c += hx(0xff9a14) * lamp(r, vec3(-0.52, 0.82, 0.22), along, 0.9, 0.075) * 0.95;
+  c += hx(0xfff0b0) * lamp(r, vec3(-0.54, 0.84, 0.05), along, 0.8, 0.035) * 0.7;
+  c += hx(0x147a3c) * lamp(r, vec3(-0.34, 0.60, 0.72), along, 0.6, 0.05) * 0.5;
+  c += hx(0x9fe4ff) * lamp(r, vec3(-0.58, 0.78, -0.22), along, 0.9, 0.03) * 0.8;
+  return c; }
+// n: surface normal towards the viewer, y up
+vec3 liquid(vec3 n){
+  vec3 r = reflect(vec3(0.0, 0.0, -1.0), n);
+  float F = pow(1.0 - clamp(n.z, 0.0, 1.0), 2.0), k = 0.012 + 0.05 * F;
+  vec3 c = vec3(liquidRoom(normalize(r + vec3(-k, k, 0.0))).r, liquidRoom(r).g, liquidRoom(normalize(r - vec3(-k, k, 0.0))).b) * (0.95 + 0.55 * F);
+  float e = smoothstep(0.55, 0.97, 1.0 - n.z), top = smoothstep(0.25, 0.85, dot(n.xy, normalize(vec2(-0.45, 0.9)))), side = smoothstep(0.3, 0.9, dot(n.xy, normalize(vec2(1.0, -0.25))));
+  return c + e * (top * mix(vec3(1.0, 0.55, 0.08), vec3(1.0, 0.93, 0.6), smoothstep(0.8, 0.99, 1.0 - n.z)) + side * vec3(0.35, 0.75, 1.0)) * 1.1;
+}
 float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 
 void main(){
@@ -649,6 +674,15 @@ void main(){
       float ink = smoothstep(mix(0.72, 0.28, hgt) - aaw, mix(0.72, 0.28, hgt) + aaw, tri);
       col = mix(hex(0x10100f), hex(0xf4efe4), ink);
       col = mix(col, hex(0x10100f), 1.0 - smoothstep(1.2 - aaPx, 1.2 + aaPx, inPx));
+    } else if (uMat == 16) {    // liquid: dark lacquer on the inflated solid, long soft lights
+      vec2 dx = vec2(2.0 / simSz.x, 0.0), dy = vec2(0.0, 2.0 / simSz.y);
+      float u0 = max(bicubic(uDome, uv).r, 0.0);
+      vec2 gu = vec2(bicubic(uDome, uv + dx).r - bicubic(uDome, uv - dx).r, bicubic(uDome, uv + dy).r - bicubic(uDome, uv - dy).r) / 4.0;
+      vec3 N = normalize(vec3(-gu.x, gu.y, sqrt(u0) + 0.3));
+      vec2 a = uv * vec2(uAspect, 1.0); float tt = uTime * uWarpSpeed;
+      // slow swells, so the reflections bend and pool
+      vec2 sw = vec2(sin(a.x * 7.0 + a.y * 5.0 + tt) * sin(a.y * 9.0 - a.x * 3.0 + 1.9), sin(a.x * 5.0 - a.y * 8.0 - tt * 0.8 + 0.7));
+      col = liquid(normalize(N + vec3(sw * 0.20 * N.z, 0.0)));
     } else if (uMat == 12 || uMat == 13) {   // fan and sweep: polar coordinates around a point under the shape
       vec2 p = uv * vec2(uAspect, 1.0), lo = uBox.xy * vec2(uAspect, 1.0), hi = uBox.zw * vec2(uAspect, 1.0);
       vec2 org = vec2((lo.x + hi.x) * 0.5, hi.y + (hi.y - lo.y) * 0.04), d = p - org;
@@ -1026,7 +1060,7 @@ function render() {
     let mx = 0; for (let i = 0; i < 144; i++) mx = Math.max(mx, maxBuf[i * 4]);
     autoD = autoInit ? autoD + (mx - autoD) * 0.35 : mx; autoInit = true;
   }
-  if (S.mat === 7 || S.mat === 8) inflate();
+  if (S.mat === 7 || S.mat === 8 || S.mat === 16) inflate();
   // 3. soften the distance field into a pillow
   blur(T.sd.tex, T.field, S.soft * k);
   // 4. shade the body at sim size and blur it into a glow
@@ -1657,6 +1691,7 @@ const STYLE_BASE = { mat: 0, env: 0, tint: 0, look: 'gradient', rampMode: 'prese
   cursor: 120, drift: 28, spread: 1, fit: 0.7, size: 430 };
 const STYLES = {
   Mono: { s: { look: 'mono', ground: '#ffffff', ink: '#0a0a0a', flat3d: 0, warpAmt: 0, grain: 0, gooBlur: 14, gloss: 0, rim: 0 } },
+  Liquid: { s: { mat: 16, ground: '#030303', grain: 0.012, warpAmt: 0, bloom: 0, depthAuto: true, depthFrac: 1.0, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
   Fan: { s: { mat: 12, ground: '#f4f1ea', grain: 0.04, warpAmt: 0, bloom: 0, depthAuto: true, depthFrac: 1.0, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
   Sweep: { s: { mat: 13, ground: '#121211', grain: 0.05, warpAmt: 0, bloom: 0, depthAuto: true, depthFrac: 1.0, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
   Arches: { s: { mat: 14, ground: '#f1eee6', grain: 0.07, warpAmt: 0, bloom: 0, depthAuto: true, depthFrac: 1.0, gooBlur: 14, shadow: 0, outlineOn: false, drift: 24 } },
