@@ -49,7 +49,7 @@ const PALETTES = {
     ramp: ['#050d4d', '#08146b', '#0f2ea8', '#2161de', '#59b3f5', '#d9edff', '#ffd166', '#ff7a2b', '#ff4279', '#fab3f5', '#ffffff'] },
   bubblegum: { label: 'Bubblegum', ground: '#f3ecd9', outline: '#1b2a24', outlineOn: true,
     ramp: ['#4fb4d8', '#8fcbe9', '#f6b3cf', '#ff7aa8', '#ff9f93', '#ffc98a', '#ffe9a0'],
-    s: { warpAmt: 0.12, warpScale: 1.2, octaves: 2, gain: 0.82, shift: 0.0, round: 0.95, soft: 30, depthFrac: 0.95, gloss: 0.55, shin: 22, rim: 0.55, rimPow: 2.2, rimCol: '#ffffff', shade: 0.22, relief: 1.1, grain: 0.07, grainSize: 1.4, shadow: 0.38, shadowDist: 22, outlineW: 4.5, dirAmt: 0.35, dirAng: 20 } },
+    s: { env: 0.6, warpAmt: 0.08, warpScale: 0.8, octaves: 2, gain: 0.82, shift: 0.0, round: 0.95, soft: 30, depthFrac: 0.95, gloss: 0.55, shin: 22, rim: 0.55, rimPow: 2.2, rimCol: '#ffffff', shade: 0.22, relief: 1.1, grain: 0.07, grainSize: 1.4, shadow: 0.38, shadowDist: 22, outlineW: 4.5, dirAmt: 0.35, dirAng: 20 } },
   rainbow: { label: 'Rainbow', ground: '#000000', outline: '#000000', outlineOn: false,
     ramp: ['#2a7bff', '#12d8ff', '#17f0a0', '#f5ff1a', '#ff9a1a', '#ff2a2a', '#ff2ad8', '#8a3bff', '#2a7bff'] },
 };
@@ -70,7 +70,7 @@ const S = {
   ramp: PALETTES.blueRed.ramp.slice(),
   look: 'gradient', rampMode: 'preset', base: '#2f7be8', ink: '#ffffff', harmony: 'single', hueShift: 0, chroma: 1,
   whiteAmt: 0, contrast: 0, bright: 0, flat3d: 1, lightAmt: 1, rimCol: '#ffffff',
-  bloom: 0, bloomSize: 110, softEdge: 0, dirAmt: 0, dirAng: 0, style: null, balls: P_BALLS.map((b) => ({ ...b })), pattern: false, patType: 'sphere', patScale: 300, patDot: 0.82, patFall: 0, patRot: 0, patSpin: 0.25, patTilt: 20, patX: 0, patY: 0, patCols: 9, patRows: 9, patStagger: false, patRings: 8, patRingsR: 6, patCount: 24, patN: 90, patBlend: 3, melt: false, meltAmt: 46, meltR: 330, meltSoft: 0.7, meltX: 800, meltY: 450, meltMove: 'none', meltBoost: 1.6, sel: -1, blend: 42, newR: 60, showHandles: true, mFloat: false, mPulse: false, mOrbit: false, mMagnet: false, depthAuto: true, depthFrac: 1.0, shadow: 0, shadowDist: 20, outlineW: 5, grainSize: 1,
+  bloom: 0, bloomSize: 110, softEdge: 0, dirAmt: 0, dirAng: 0, style: null, balls: P_BALLS.map((b) => ({ ...b })), pattern: false, patType: 'sphere', patScale: 300, patDot: 0.82, patFall: 0, patRot: 0, patSpin: 0.25, patTilt: 20, patX: 0, patY: 0, patCols: 9, patRows: 9, patStagger: false, patRings: 8, patRingsR: 6, patCount: 24, patN: 90, patBlend: 3, mat: 0, env: 0, tint: 0, melt: false, meltAmt: 46, meltR: 330, meltSoft: 0.7, meltX: 800, meltY: 450, meltMove: 'none', meltBoost: 1.6, sel: -1, blend: 42, newR: 60, showHandles: true, mFloat: false, mPulse: false, mOrbit: false, mMagnet: false, depthAuto: true, depthFrac: 1.0, shadow: 0, shadowDist: 20, outlineW: 5, grainSize: 1,
 };
 
 // ---------- GL setup ----------
@@ -223,6 +223,7 @@ uniform int uRepeat, uOct, uOutlineOn;
 uniform float uOutlinePx, uWarpAmt, uWarpScale, uWarpSpeed;
 uniform float uGloss, uShin, uRim, uRimPow, uRelief, uShade, uLightAng;
 uniform float uGrain, uGrainSize;
+uniform int uMat; uniform float uEnv, uTint;
 uniform vec3 uGround, uOutlineCol;
 out vec4 o;
 
@@ -272,6 +273,16 @@ vec4 bicubic(sampler2D t, vec2 uv){
   return mix(mix(s3, s2, sx), mix(s1, s0, sx), sy);
 }
 
+// a small photo studio to reflect: graded sky, dark horizon, two softboxes and a floor bounce
+vec3 studio(vec3 R){
+  float up = -R.y;
+  float c = mix(0.05, 0.62, smoothstep(-0.7, 0.9, up));
+  c = mix(c, 0.015, smoothstep(0.09, 0.0, abs(up + 0.14) - 0.09));
+  c += smoothstep(0.3, 0.95, -up) * 0.5;
+  float key = smoothstep(0.09, 0.0, max(abs(R.x + 0.42) - 0.17, abs(up - 0.52) - 0.2));
+  float strip = smoothstep(0.05, 0.0, abs(R.x - 0.7) - 0.055) * smoothstep(-0.35, 0.15, up) * smoothstep(1.0, 0.6, up);
+  return vec3(c) + key * 1.15 * vec3(1.0, 0.98, 0.95) + strip * 0.9 * vec3(0.92, 0.96, 1.0);
+}
 float heightAt(vec2 uv){
   float s = bicubic(uF, uv).r;
   float t = clamp(max(-s, 0.0) / uDepthPx, 0.0, 1.0);
@@ -329,6 +340,31 @@ void main(){
     float spec = pow(max(dot(n, normalize(L + vec3(0.0, 0.0, 1.0))), 0.0), uShin);
     float rim = pow(1.0 - n.z, uRimPow);
     col = base * uLight * (1.0 + (diff - L.z) * uShade * uFlat) + uGloss * uFlat * spec + uRim * uFlat * rim * uRimCol;
+
+    vec3 R = vec3(2.0 * n.z * n.x, 2.0 * n.z * n.y, 2.0 * n.z * n.z - 1.0);
+    float fres = 0.04 + 0.96 * pow(1.0 - clamp(n.z, 0.0, 1.0), 5.0);
+    if (uMat == 1) {            // liquid chrome: the reflection is the color, bent by slow noise
+      vec3 Rw = R + vec3(q.x * 0.55 + r.x * 0.3, q.y * 0.55 + r.y * 0.3, 0.0);
+      vec3 e3 = vec3(studio(Rw + vec3(0.025, 0.0, 0.0)).r, studio(Rw).g, studio(Rw - vec3(0.025, 0.0, 0.0)).b);
+      col = e3 * mix(vec3(1.0), base * 1.35, uTint) * uLight + fres * 0.35;
+    } else if (uMat == 2) {     // prism glass: the ramp is refracted, each channel by a different amount
+      vec2 off = n.xy * (1.0 - n.z * 0.5);
+      float k0 = dot(off, vec2(0.55, 0.75)), kd = length(off) * 0.16;
+      vec3 g3 = vec3(texture(uLut, vec2(clamp(u + k0 + kd, 0.001, 0.999), 0.5)).r,
+                     texture(uLut, vec2(clamp(u + k0, 0.001, 0.999), 0.5)).g,
+                     texture(uLut, vec2(clamp(u + k0 - kd, 0.001, 0.999), 0.5)).b);
+      float caustic = pow(max(dot(n.xy, -L.xy), 0.0), 2.0) * 0.55;
+      col = g3 * uLight * (0.92 + caustic) + studio(R) * fres * uEnv + uGloss * spec + uRim * rim * uRimCol;
+    } else if (uMat == 3) {     // holo foil: thin film colors that follow the surface angle
+      float film = (1.0 - n.z) * 1.35 + 0.35 * f + 0.6 * dd + 0.25 * t + tt * 0.08;
+      vec3 irid = 0.62 + 0.38 * cos(6.28318 * (film + vec3(0.0, 0.33, 0.67)));
+      vec3 e1 = studio(R + vec3(q * 0.3, 0.0));
+      col = mix(irid, base, uTint) * (0.78 + 0.34 * e1) * uLight + studio(R) * fres * uEnv + uGloss * spec * 0.6;
+    } else if (uEnv > 0.0) {    // lacquer: softbox reflections over the classic shading
+      vec3 ev = studio(R);
+      float win = smoothstep(0.75, 1.25, ev.g);
+      col += (ev * fres * 0.8 + win * 0.75) * uEnv * uFlat;
+    }
   }
 #ifdef BODY
   o = vec4(col * alpha, alpha); return;
@@ -629,6 +665,7 @@ function finalUniforms(F, rw, rh) {
   setU(F, 'uGrain', S.grain); setU(F, 'uGrainSize', Math.max(1, S.grainSize * (rw / 1600)));
   setU(F, 'uGround', hex3(S.ground)); setU(F, 'uOutlineCol', hex3(S.outline)); setU(F, 'uRimCol', hex3(S.rimCol));
   setU(F, 'uFlat', S.flat3d); setU(F, 'uLight', S.lightAmt); setU(F, 'uBloom', S.bloom); setU(F, 'uSoftPx', S.softEdge * k);
+  setI(F, 'uMat', S.mat); setU(F, 'uEnv', S.env); setU(F, 'uTint', S.tint);
   setU(F, 'uShadow', S.shadow); setU(F, 'uShadowOff', [S.shadowDist * 0.55 / W, S.shadowDist * 0.83 / H]);
   setU(F, 'uDirAmt', S.dirAmt); setU(F, 'uDirAng', S.dirAng); setU(F, 'uContrast', S.contrast);
 }
@@ -1045,20 +1082,22 @@ function setLook(v) {
   if (S.look === 'spectrum' && v !== 'spectrum') { S.repeat = 0; S.bands = 1; }
   S.look = v; S.style = null; Object.assign(S, LOOKS[v]); buildLut(); dirty = true; refresh();
 }
-const COLOR_KEYS = ['look','rampMode','harmony','hueShift','chroma','whiteAmt','contrast','bright','flat3d','lightAmt','rimCol','bloom','softEdge','dirAmt','dirAng','repeat','bands','gain','shift','warpAmt','warpScale','octaves','gloss','shin','rim','rimPow','relief','shade','grain','depth','soft','round','depthAuto','depthFrac','shadow','shadowDist','outlineW','grainSize'];
-const STYLE_BASE = { look: 'gradient', rampMode: 'preset', harmony: 'single', hueShift: 0, chroma: 1, whiteAmt: 0, contrast: 0, bright: 0, flat3d: 1, lightAmt: 1,
+const COLOR_KEYS = ['look','rampMode','harmony','hueShift','chroma','whiteAmt','contrast','bright','flat3d','lightAmt','rimCol','bloom','softEdge','dirAmt','dirAng','repeat','bands','gain','shift','warpAmt','warpScale','octaves','gloss','shin','rim','rimPow','relief','shade','grain','depth','soft','round','depthAuto','depthFrac','mat','env','tint','shadow','shadowDist','outlineW','grainSize'];
+const STYLE_BASE = { mat: 0, env: 0, tint: 0, look: 'gradient', rampMode: 'preset', harmony: 'single', hueShift: 0, chroma: 1, whiteAmt: 0, contrast: 0, bright: 0, flat3d: 1, lightAmt: 1,
   rimCol: '#ffffff', bloom: 0, softEdge: 0, dirAmt: 0, dirAng: 0, repeat: 0, bands: 1, gain: 1.5, shift: 0, warpAmt: 0.2, warpScale: 1.1, octaves: 3,
   gloss: 0.5, shin: 40, rim: 0.25, rimPow: 3, relief: 1, shade: 0.35, depth: 80, soft: 20, round: 0.6, depthAuto: true, depthFrac: 1.0, shadow: 0, shadowDist: 20, outlineW: 5, grainSize: 1, grain: 0.05, outlineOn: false, gooBlur: 10, thr: 0.45,
   cursor: 120, drift: 28, spread: 1, fit: 0.7, size: 430 };
 const STYLES = {
   Mono: { s: { look: 'mono', ground: '#ffffff', ink: '#0a0a0a', flat3d: 0, warpAmt: 0, grain: 0, gooBlur: 14, gloss: 0, rim: 0 } },
-  Thermal: { palette: 'thermal', s: {} },
+  Thermal: { palette: 'thermal', s: { warpAmt: 0.1, warpScale: 0.6, octaves: 2, gloss: 0.2, rim: 0.15 } },
+  Chrome: { s: { mat: 1, ground: '#0c0d11', tint: 0, env: 0.5, warpAmt: 0, warpScale: 0.7, octaves: 2, gooBlur: 16, depthFrac: 1.0, round: 1.0, relief: 1.5, soft: 10, grain: 0.02, shadow: 0, bloom: 0.25, bloomSize: 80 } },
+  Prism: { palette: 'blueRed', s: { mat: 2, env: 0.9, ground: '#eef0f4', gain: 0.75, shift: 0.05, warpAmt: 0.08, warpScale: 0.6, octaves: 2, gooBlur: 14, depthFrac: 1.0, round: 0.9, relief: 1.3, soft: 10, gloss: 0.5, shin: 90, rim: 0.5, rimPow: 2.5, rimCol: '#ffffff', grain: 0.02, shadow: 0.22, shadowDist: 26 } },
   Bubblegum: { palette: 'bubblegum', s: {} },
-  Gloss: { palette: 'blueRed', s: { warpAmt: 0, gain: 1.25, depth: 70, soft: 12, round: 0.7, gloss: 0.7, shin: 60, rim: 0.3, grain: 0.03, drift: 30, gooBlur: 12 } },
+  Gloss: { palette: 'blueRed', s: { env: 0.8, warpAmt: 0, gain: 1.25, depth: 70, soft: 12, round: 0.7, gloss: 0.7, shin: 60, rim: 0.3, grain: 0.03, drift: 30, gooBlur: 12 } },
   Aura: { s: { drift: 20, cursor: 0, gooBlur: 12, thr: 0.45, depth: 60, soft: 14, round: 0.9, gain: 0.3, shift: 0.42, dirAmt: 1.3, dirAng: 0,
     warpAmt: 0, gloss: 0.06, shin: 12, rim: 1.4, rimPow: 3, rimCol: '#ffc84a', shade: 0.1, bloom: 1.2, bloomSize: 90, softEdge: 4, grain: 0.012, ground: '#54428a',
     ramp: ['#2b6be8', '#5a55e6', '#a83fb4', '#e03a52', '#e8442f', '#e22a6c', '#dc1a88'] } },
-  Spectrum: { s: { look: 'spectrum', ground: '#000000', repeat: 2, bands: 1, flat3d: 0.7, warpAmt: 0.5 } },
+  Spectrum: { s: { mat: 3, env: 0.9, tint: 0.12, look: 'spectrum', ground: '#050507', repeat: 2, bands: 1, flat3d: 1, warpAmt: 0.22, warpScale: 0.7, octaves: 2, gooBlur: 14, depthFrac: 1.0, round: 1.0, relief: 1.4, gloss: 0.6, shin: 80, grain: 0.02, bloom: 0.3, bloomSize: 80 } },
 };
 function applyStyle(name) {
   const st = STYLES[name];
@@ -1109,6 +1148,9 @@ controls.append(
   section('Light',
     slider('Flat to 3D', 'flat3d', 0, 1.5, 0.01, fmt(2)),
     slider('Light amount', 'lightAmt', 0.3, 1.6, 0.01, fmt(2)),
+    chips('Material', [{ value: 0, label: 'Paint' }, { value: 1, label: 'Chrome' }, { value: 2, label: 'Prism' }, { value: 3, label: 'Holo' }], (v) => S.mat === v, (v) => set('mat', v)),
+    slider('Reflections', 'env', 0, 1.5, 0.01, fmt(2)),
+    showIf(slider('Metal tint', 'tint', 0, 1, 0.01, fmt(2)), () => S.mat === 1 || S.mat === 3),
     slider('Gloss', 'gloss', 0, 1.5, 0.01, fmt(2)), slider('Sharpness', 'shin', 4, 200, 1, fmt(0)),
     slider('Rim', 'rim', 0, 1.5, 0.01, fmt(2)), slider('Rim power', 'rimPow', 1, 8, 0.1, fmt(1)),
     h('div', { class: 'field' }, h('div', { class: 'stops' }, colorField('Rim color', 'rimCol'))),
