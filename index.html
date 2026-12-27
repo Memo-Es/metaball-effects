@@ -1183,7 +1183,7 @@ function renderHeat() {
     setU(HEAT, 'uThr', S.thr); setI(HEAT, 'uUseMask', S.source === 'balls' && !S.points.length ? 0 : 1);
     gl.uniform4fv(uni(HEAT, 'uSpot[0]'), spotBuf); gl.uniform2fv(uni(HEAT, 'uDrag[0]'), dragBuf);
     setU(HEAT, 'uRes', [canvas.width, canvas.height]); setU(HEAT, 'uPull', S.heatPull); setU(HEAT, 'uWave', size * 0.55); setU(HEAT, 'uTime', t);
-    setU(HEAT, 'uGround', hex3(S.ground)); setU(HEAT, 'uInk', hex3(S.ink));
+    setU(HEAT, 'uGround', hex3(S.ground)); setU(HEAT, 'uInk', hex3(S.mat === 0 && S.monoHeat === 'beat' ? S.heatRamp[5] : S.ink));   // on beat the core is the last swatch
     setI(HEAT, 'uMono', monoHeat() ? 1 : 0); setU(HEAT, 'uFull', S.mat === 17 ? 0.85 : 0); gl.uniform3fv(uni(HEAT, 'uHeat[0]'), new Float32Array(S.heatRamp.slice(0, 6).flatMap(hex3Early)));
   }, canvas.width, canvas.height);
 }
