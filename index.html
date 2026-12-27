@@ -1263,6 +1263,17 @@ function finalUniforms(F, rw, rh) {
 }
 
 const ballBuf = new Float32Array(128 * 3), ballE = new Float32Array(128 * 2);
+const GLOBE_STEP = 0.215, GLOBE = [];   // grid points around the focal point, nearest first
+for (let i = -10; i <= 10; i++) for (let j = -10; j <= 10; j++) { const rho = Math.hypot(i, j) * GLOBE_STEP; if (rho <= 2.2) GLOBE.push([i * GLOBE_STEP, j * GLOBE_STEP, rho]); }
+GLOBE.sort((a, b) => a[2] - b[2]);
+const EYE_REST = { x: 0.2, y: 0.36 }, eye = { ...EYE_REST };
+const globeOn = () => S.source === 'balls' && S.pattern && S.patType === 'globe';
+function lookAt() {   // ease the focal point toward the pointer, like an eye
+  let x = EYE_REST.x, y = EYE_REST.y;
+  if (pointer) { x = (pointer.x - W / 2 - S.patX) / S.patScale * 0.7; y = -(pointer.y - H / 2 - S.patY) / S.patScale * 0.7; const m = Math.hypot(x, y); if (m > 0.66) { x *= 0.66 / m; y *= 0.66 / m; } }
+  if (Math.hypot(x - eye.x, y - eye.y) < 0.001) return;
+  eye.x += (x - eye.x) * 0.12; eye.y += (y - eye.y) * 0.12; dirty = true;
+}
 const curBlend = () => (S.pattern ? S.patBlend : S.blend);
 function patBalls(tt) {
   const out = [], cx = W / 2 + S.patX, cy = H / 2 + S.patY, R = S.patScale, rot = (S.patRot * Math.PI) / 180 + S.patSpin * tt;
@@ -1285,6 +1296,17 @@ function patBalls(tt) {
   } else if (S.patType === 'spiral') {
     const N = Math.max(4, S.patN | 0), sp = (R * 1.75) / Math.sqrt(N);
     for (let i = 0; i < N; i++) { const rad = R * Math.sqrt((i + 0.5) / N), a = i * 2.399963, [x, y] = rotp(Math.cos(a) * rad, Math.sin(a) * rad); push(x, y, sp * 0.5 * S.patDot * fall(rad / R)); }
+  } else if (S.patType === 'globe') {   // a square grid wrapped on a globe, biggest at the focal point, which follows the pointer
+    const fz = Math.sqrt(Math.max(0.05, 1 - eye.x * eye.x - eye.y * eye.y)), F = [eye.x, eye.y, fz], el = Math.hypot(F[2], F[0]), e1 = [F[2] / el, 0, -F[0] / el];
+    const e2 = [F[1] * e1[2] - F[2] * e1[1], F[2] * e1[0] - F[0] * e1[2], F[0] * e1[1] - F[1] * e1[0]], c = Math.cos(rot + 0.698), sn = Math.sin(rot + 0.698);
+    for (const [a, b, rho] of GLOBE) {
+      if (out.length >= 128) break;
+      const s1 = rho ? Math.sin(rho) / rho : 1, u = (a * c - b * sn) * s1, v = (a * sn + b * c) * s1, cr0 = Math.cos(rho);
+      const d = [0, 1, 2].map((i) => F[i] * cr0 + e1[i] * u + e2[i] * v), z = d[2];
+      if (z < 0.12) continue;
+      const px = cx + R * d[0], py = cy - R * d[1], size = R * GLOBE_STEP * (0.07 + 0.56 * Math.exp(-((rho / 0.78) ** 2))) * (0.6 + 0.4 * z) * (S.patDot / 0.82);
+      out.push({ x: px, y: py, r: Math.max(2, size), k: Math.max(0.22, z), rot: Math.atan2(py - cy, px - cx) });
+    }
   } else {   // sphere: dots on a globe, squashed along the radius toward the edge
     const L = Math.max(3, S.patRings | 0), N = Math.max(6, S.patCount | 0), sp = Math.min((Math.PI * R) / L, (2 * Math.PI * R) / N), tilt = (S.patTilt * Math.PI) / 180, ct = Math.cos(tilt), st = Math.sin(tilt);
     for (let j = 0; j < L; j++) {
@@ -1485,7 +1507,8 @@ function loop(now) {
   if (last && playing) t += (now - last) / 1000;
   last = now;
   if (pointer) { cx += (pointer.x - cx) * 0.18; cy += (pointer.y - cy) * 0.18; }
-  const target = pointer && !heatActive() ? S.cursor : 0;
+  if (globeOn()) lookAt();
+  const target = pointer && !heatActive() && !globeOn() ? S.cursor : 0;
   if (Math.abs(target - cr) > 0.05) { cr += (target - cr) * 0.15; dirty = true; }
   sizeCanvas();
   if (playing || dirty || (pointer && (S.cursor || heatActive())) || (hover > 0 && monoHeat())) { render(); dirty = false; frame++; }
@@ -1676,7 +1699,7 @@ const dataBox = h('textarea', { class: 'text-input', rows: 3, placeholder: 'Comp
 const toFree = () => { S.balls = effBalls().filter((b) => !b.k || b.k > 0.5 || true).map((b) => ({ x: b.x, y: b.y, r: b.r, hole: !!b.hole })); S.pattern = false; S.sel = -1; S.blend = Math.max(S.patBlend, 4); touched(); saveBalls(); refresh(); };
 const darkInk = (dark) => { S.look = 'mono'; S.ground = dark ? '#000000' : '#ffffff'; S.ink = dark ? '#ffffff' : '#0a0a0a'; S.flat3d = 0; S.gloss = 0; S.rim = 0; S.warpAmt = 0; S.grain = 0; S.style = null; buildLut(); dirty = true; refresh(); };
 const patBox = h('div', {},
-  chips('Pattern', [{ value: 'sphere', label: 'Sphere' }, { value: 'grid', label: 'Grid' }, { value: 'rings', label: 'Rings' }, { value: 'spiral', label: 'Spiral' }], (v) => S.patType === v, (v) => set('patType', v)),
+  chips('Pattern', [{ value: 'sphere', label: 'Sphere' }, { value: 'grid', label: 'Grid' }, { value: 'rings', label: 'Rings' }, { value: 'spiral', label: 'Spiral' }, { value: 'globe', label: 'Globe' }], (v) => S.patType === v, (v) => set('patType', v)),
   slider('Size', 'patScale', 80, 440, 1, fmt(0, 'px')),
   showIf(slider('Dots around', 'patCount', 8, 44, 1, fmt(0)), () => S.patType === 'sphere'),
   showIf(slider('Rows of dots', 'patRings', 3, 16, 1, fmt(0)), () => S.patType === 'sphere'),
@@ -1685,7 +1708,7 @@ const patBox = h('div', {},
     chips('Layout', [{ value: false, label: 'Square' }, { value: true, label: 'Staggered' }], (v) => S.patStagger === v, (v) => set('patStagger', v))), () => S.patType === 'grid'),
   showIf(slider('Dots', 'patN', 12, 128, 1, fmt(0)), () => S.patType === 'spiral'),
   slider('Dot size', 'patDot', 0.15, 1.1, 0.01, fmt(2)),
-  slider('Size falloff', 'patFall', -1, 1, 0.01, fmt(2)),
+  showIf(slider('Size falloff', 'patFall', -1, 1, 0.01, fmt(2)), () => S.patType !== 'globe'),
   showIf(slider('Tilt', 'patTilt', -60, 60, 1, fmt(0, '°')), () => S.patType === 'sphere'),
   slider('Rotate', 'patRot', -180, 180, 1, fmt(0, '°')),
   slider('Spin', 'patSpin', -1.5, 1.5, 0.01, fmt(2)),
@@ -1962,7 +1985,7 @@ controls.append(
     showIf(slider('Spread', 'spread', 0.5, 1.4, 0.01, fmt(2)), () => !(S.source === 'balls' && S.pattern)),
     showIf(slider('Drift', 'drift', 0, 200, 1, fmt(0, 'px')), () => S.source !== 'balls' || S.mFloat),
     showIf(slider('Speed', 'speed', 0, 2, 0.01, fmt(2)), () => S.source !== 'balls' || S.mFloat || S.mPulse || S.mOrbit || S.pattern || S.points.length > 0 || (heatActive() && (S.mat === 17 ? S.heatMove : S.monoHeat) === 'float')),
-    showIf(slider('Pointer blob', 'cursor', 0, 260, 1, fmt(0, 'px')), () => !heatActive())),
+    showIf(slider('Pointer blob', 'cursor', 0, 260, 1, fmt(0, 'px')), () => !heatActive() && !globeOn())),
   section('Goo',
     slider('Blur', 'gooBlur', 0, 40, 0.5, fmt(1)), slider('Threshold', 'thr', 0.15, 0.85, 0.01, fmt(2)),
     slider('Soft edge', 'softEdge', 0, 80, 1, fmt(0, 'px')),
