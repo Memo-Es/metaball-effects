@@ -158,7 +158,7 @@ input[type="range"] { margin: 10px 0; }
 <div class="app">
   <div class="stage">
     <div class="stage-header">
-      <h1 class="stage-title">Preview</h1>
+      <h1 class="stage-title">Preview <span id="live" style="font-size:12px;opacity:.6"></span></h1>
       <div class="stage-meta" id="meta"></div>
     </div>
     <div class="canvas-frame" id="frame"><canvas id="view"></canvas></div>
@@ -211,7 +211,7 @@ const S = {
   ramp: PALETTES.blueRed.ramp.slice(),
   look: 'gradient', rampMode: 'preset', base: '#2f7be8', ink: '#ffffff', harmony: 'single', hueShift: 0, chroma: 1,
   whiteAmt: 0, contrast: 0, bright: 0, flat3d: 1, lightAmt: 1, rimCol: '#ffffff',
-  bloom: 0, bloomSize: 110, softEdge: 0, dirAmt: 0, dirAng: 0, style: null, balls: P_BALLS.map((b) => ({ ...b })), pattern: false, patType: 'sphere', patScale: 300, patDot: 0.82, patFall: 0, patRot: 0, patSpin: 0.25, patTilt: 20, patX: 0, patY: 0, patCols: 9, patRows: 9, patStagger: false, patRings: 8, patRingsR: 6, patCount: 24, patN: 90, patBlend: 3, mat: 0, env: 0, tint: 0, points: [], ptSel: -1, fringe: '#7a1c1c', sel: -1, heatMove: 'mouse', monoHeat: 'off', paint: false, paintMirror: 8, paintDot: 1, paintCell: 58, heatSize: 1, heatTrail: 0.5, heatRamp: PALETTES.thermal.ramp.slice(), heatPull: 1.4, blend: 42, newR: 60, showHandles: true, mFloat: false, mPulse: false, mOrbit: false, mMagnet: false, depthAuto: true, depthFrac: 1.0, shadow: 0, shadowDist: 20, outlineW: 5, grainSize: 1,
+  bloom: 0, bloomSize: 110, softEdge: 0, dirAmt: 0, dirAng: 0, style: null, balls: P_BALLS.map((b) => ({ ...b })), pattern: false, patType: 'sphere', patScale: 300, patDot: 0.82, patFall: 0, patRot: 0, patSpin: 0.25, patTilt: 20, patX: 0, patY: 0, patCols: 9, patRows: 9, patStagger: false, patRings: 8, patRingsR: 6, patCount: 24, patN: 90, patBlend: 3, mat: 0, env: 0, tint: 0, points: [], ptSel: -1, fringe: '#7a1c1c', sel: -1, heatMove: 'mouse', monoHeat: 'off', paint: false, paintMirror: 8, paintDot: 1, paintCell: 58, dotScale: 1, heatSize: 1, heatTrail: 0.5, heatRamp: PALETTES.thermal.ramp.slice(), heatPull: 1.4, blend: 42, newR: 60, showHandles: true, mFloat: false, mPulse: false, mOrbit: false, mMagnet: false, depthAuto: true, depthFrac: 1.0, shadow: 0, shadowDist: 20, outlineW: 5, grainSize: 1,
 };
 
 // ---------- GL setup ----------
@@ -1490,6 +1490,7 @@ const h = (tag, attrs = {}, ...kids) => {
 const refreshers = []; const refresh = () => refreshers.forEach((r) => r());
 const showIf = (el, fn) => { refreshers.push(() => { el.hidden = !fn(); }); return el; };
 function set(key, value, opts = {}) {
+  if (key === 'dotScale') { for (const b of S.balls) b.r *= value / S.dotScale; saveBalls(); }
   S[key] = value; dirty = true;
   if (opts.layout) layoutDirty = true;
   if (key === 'fit') refit();
@@ -1586,7 +1587,7 @@ function paintAt(p) {
   for (const [i, j] of mirrors(cellOf(p))) {
     const x = W / 2 + i * S.paintCell, y = H / 2 + j * S.paintCell, n = S.balls.findIndex((b) => Math.hypot(b.x - x, b.y - y) < S.paintCell * 0.3);
     if (n >= 0) S.balls.splice(n, 1);
-    if (brush === 'add' && S.balls.length < 128) S.balls.push({ x, y, r: S.paintCell * 0.62 * S.paintDot });
+    if (brush === 'add' && S.balls.length < 128) S.balls.push({ x, y, r: S.paintCell * 0.62 * S.paintDot * S.dotScale });
   }
   S.sel = -1;
 }
@@ -1597,7 +1598,7 @@ ov.addEventListener('pointerdown', (e) => {
   ov.setPointerCapture(e.pointerId); const p = fpt(e), cur = S.balls[S.sel];
   if (S.paint) {   // tap an empty cell to add a dot, tap a dot of the same size to remove it
     const [i, j] = cellOf(p), here = S.balls.find((b) => Math.hypot(b.x - W / 2 - i * S.paintCell, b.y - H / 2 - j * S.paintCell) < S.paintCell * 0.3);
-    brush = here && Math.abs(here.r - S.paintCell * 0.62 * S.paintDot) < 1 ? 'erase' : 'add';
+    brush = here && Math.abs(here.r - S.paintCell * 0.62 * S.paintDot * S.dotScale) < 1 ? 'erase' : 'add';
     paintAt(p); drag = { type: 'paint' }; touched(); refresh(); return;
   }
   if (cur && Math.hypot(p.x - (cur.x + cur.r * 0.7071), p.y - (cur.y - cur.r * 0.7071)) < 18) { drag = { type: 'resize' }; return; }
@@ -1909,7 +1910,9 @@ const paintBox = h('div', {},
     S.paint = v; if (v) { S.pattern = false; S.balls = []; S.sel = -1; S.blend = 4; S.drift = 0; S.spread = 1; S.cursor = 0; } dirty = true; refresh(); }),
   chips('Mirror', [{ value: 1, label: 'None' }, { value: 4, label: '4 ways' }, { value: 8, label: '8 ways' }], (v) => S.paintMirror === v, (v) => set('paintMirror', v)),
   slider('Dot', 'paintDot', 0.4, 1.2, 0.05, fmt(2)), slider('Grid', 'paintCell', 30, 120, 2, fmt(0, 'px')));
-composeBox.append(paintBox);
+const allSize = slider('All dots size', 'dotScale', 0.3, 3, 0.05, fmt(2));
+refreshers.push(() => { allSize.hidden = S.pattern; });
+composeBox.append(allSize, paintBox);
 refreshers.push(() => { [...paintBox.children].slice(1).forEach((c) => { c.hidden = !S.paint; }); });
 const swatchRow = h('div', { class: 'stops' });
 const swatches = h('div', { class: 'field' }, h('div', { class: 'field-row' }, h('div', { class: 'field-name' }, 'Heat colors, edge to core')), swatchRow);
@@ -2013,7 +2016,7 @@ showTopics();
 // ---------- saved looks: a full snapshot, applied whole or one topic at a time ----------
 const words = (w) => w.split(' ');
 const PARTS = {
-  Source: words('source text family face weight size track lineH align textCase wide slant textRot textX textY fit pattern patType patScale patDot patFall patRot patSpin patBlend patX patY patCount patRings patRingsR patCols patRows patStagger patN patTilt balls blend newR'),
+  Source: words('dotScale source text family face weight size track lineH align textCase wide slant textRot textX textY fit pattern patType patScale patDot patFall patRot patSpin patBlend patX patY patCount patRings patRingsR patCols patRows patStagger patN patTilt balls blend newR'),
   Deform: words('points fringe showHandles'),
   Motion: words('heatTrail monoHeat heatMove heatSize heatPull spread drift speed cursor mFloat mPulse mOrbit mMagnet'),
   Shape: words('gooBlur thr softEdge detail rough depth depthAuto depthFrac soft round'),
@@ -2046,6 +2049,7 @@ function applySettings(set_, part) {
     if (S[k] !== undefined && S[k] !== null && v !== null && typeof v !== typeof S[k]) continue;   // ignore values of the wrong kind
     S[k] = copy(v);
   }
+  if (set_.balls !== undefined && want.includes('balls')) S.dotScale = 1;
   if (want.includes('points')) { S.points = (Array.isArray(S.points) ? S.points : []).slice(0, 8).map((q) => ({ x: 800, y: 450, r: 260, type: 'melt', amt: 0.5, motion: 'still', speed: 1, seed: 1, ...q })); S.ptSel = S.points.length - 1; }
   if (want.includes('family') && set_.family && LIB.has(set_.family)) pickFace(set_.family, LIB.get(set_.family).faces[set_.face] ? set_.face : 0);
   if (!SIMS[S.detail]) S.detail = detail;
@@ -2115,6 +2119,33 @@ $('replay').addEventListener('click', () => { t = 0; dirty = true; });
 document.addEventListener('keydown', (e) => { if (e.code === 'Space' && !/INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName)) { e.preventDefault(); $('pause').click(); } });
 
 allocSim(); buildLut(); applyStyle('Aura'); openLink(); window.addEventListener('hashchange', openLink);
+// ---------- live link: when the MCP server serves this page, an assistant works on what is on screen ----------
+function liveRun(cmd, args) {
+  if (cmd === 'screenshot') {   // render and copy in one go, the drawing buffer is not kept
+    render();
+    const out = document.createElement('canvas'); out.width = Math.min(1200, canvas.width); out.height = Math.round(out.width * canvas.height / canvas.width);
+    out.getContext('2d').drawImage(canvas, 0, 0, out.width, out.height);
+    return out.toDataURL('image/png').split(',')[1];
+  }
+  if (cmd === 'apply') {
+    const { dotScale, ...set_ } = args.settings;
+    applySettings(set_);
+    if (dotScale > 0) set('dotScale', dotScale);
+    refresh(); drawOverlay();
+  }
+  return snapshot();
+}
+if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+  const link = new EventSource('/live'), mark = $('live');
+  link.addEventListener('ready', () => { mark.textContent = 'Live with Claude'; });
+  link.onerror = () => { mark.textContent = ''; };
+  link.addEventListener('bye', () => { link.close(); mark.textContent = 'Live moved to a newer tab'; });
+  link.onmessage = async (e) => {
+    const { id, cmd, args } = JSON.parse(e.data); let body;
+    try { body = { id, result: liveRun(cmd, args) }; } catch (err) { body = { id, error: String(err.message || err) }; }
+    await fetch('/reply', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  };
+}
 document.fonts.addEventListener('loadingdone', () => { layoutDirty = true; dirty = true; });
 document.fonts.load(`900 80px "${S.font}"`).catch(() => {}).finally(() => { layoutDirty = true; dirty = true; });
 requestAnimationFrame(loop);

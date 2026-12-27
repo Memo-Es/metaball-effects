@@ -53,3 +53,5 @@ Detail sets the simulation width (800, 1200 or 1600). PNG export renders at 1x, 
 ```bash
 claude mcp add metaball-effects -- node /path/to/metaball-effects/mcp/server.mjs
 ```
+
+For live work, open http://localhost:7337 while the server is running. The assistant can then read the current settings, change them and take a picture of the preview. The link stays on this computer.
