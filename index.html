@@ -211,7 +211,7 @@ const S = {
   ramp: PALETTES.blueRed.ramp.slice(),
   look: 'gradient', rampMode: 'preset', base: '#2f7be8', ink: '#ffffff', harmony: 'single', hueShift: 0, chroma: 1,
   whiteAmt: 0, contrast: 0, bright: 0, flat3d: 1, lightAmt: 1, rimCol: '#ffffff',
-  bloom: 0, bloomSize: 110, softEdge: 0, dirAmt: 0, dirAng: 0, style: null, balls: P_BALLS.map((b) => ({ ...b })), pattern: false, patType: 'sphere', patScale: 300, patDot: 0.82, patFall: 0, patRot: 0, patSpin: 0.25, patTilt: 20, patX: 0, patY: 0, patCols: 9, patRows: 9, patStagger: false, patRings: 8, patRingsR: 6, patCount: 24, patN: 90, patBlend: 3, mat: 0, env: 0, tint: 0, points: [], ptSel: -1, fringe: '#7a1c1c', sel: -1, heatMove: 'mouse', monoHeat: 'off', paint: false, paintMirror: 8, paintDot: 1, paintCell: 58, dotScale: 1, heatSize: 1, heatTrail: 0.5, heatRamp: PALETTES.thermal.ramp.slice(), heatPull: 1.4, blend: 42, newR: 60, showHandles: true, mFloat: false, mPulse: false, mOrbit: false, mMagnet: false, depthAuto: true, depthFrac: 1.0, shadow: 0, shadowDist: 20, outlineW: 5, grainSize: 1,
+  bloom: 0, bloomSize: 110, softEdge: 0, dirAmt: 0, dirAng: 0, style: null, balls: P_BALLS.map((b) => ({ ...b })), pattern: false, patType: 'sphere', patScale: 300, patDot: 0.82, patFall: 0, patRot: 0, patSpin: 0.25, patTilt: 20, patX: 0, patY: 0, patCols: 9, patRows: 9, patStagger: false, patRings: 8, patRingsR: 6, patCount: 24, patN: 90, patBlend: 3, mat: 0, env: 0, tint: 0, points: [], ptSel: -1, fringe: '#7a1c1c', sel: -1, heatMove: 'mouse', monoHeat: 'off', paint: false, paintMirror: 8, paintDot: 1, paintCell: 58, dotScale: 1, heatSize: 1, heatTrail: 0.5, heatRamp: PALETTES.thermal.ramp.slice(), heatPull: 1.4, blend: 42, newR: 60, showHandles: true, mFloat: false, mPulse: false, mOrbit: false, mMagnet: false, beat: 0, beatRate: 43, beatTravel: 0.24, depthAuto: true, depthFrac: 1.0, shadow: 0, shadowDist: 20, outlineW: 5, grainSize: 1,
 };
 
 // ---------- GL setup ----------
@@ -1284,12 +1284,21 @@ function patBalls(tt) {
   }
   return out;
 }
+// heartbeat: two quick beats and a rest, starting at the middle of the dots and travelling outward
+const bump = (p, at, w) => { let d = ((p - at) % 1 + 1.5) % 1 - 0.5; return Math.exp(-d * d / (w * w)); };
+const beatAt = (p) => bump(p, 0.12, 0.065) + 0.6 * bump(p, 0.34, 0.075);
 function effBalls() {
   const tt = t * S.speed, base = S.pattern ? patBalls(tt) : S.balls.slice(0, 128), n = base.length; let mx = 0, my = 0;
   for (let i = 0; i < n; i++) { mx += base[i].x; my += base[i].y; } mx /= n || 1; my /= n || 1;
+  let far = 1;
+  if (S.beat) for (let i = 0; i < n; i++) far = Math.max(far, Math.hypot(base[i].x - mx, base[i].y - my));
   const out = [];
   for (let i = 0; i < n; i++) {
     let { x, y, r, hole, k, rot } = base[i];
+    if (S.beat) {
+      const q = beatAt((t * S.beatRate) / 60 - (Math.hypot(x - mx, y - my) / far) * S.beatTravel) * S.beat;
+      r *= 1 + 0.9 * q; x = mx + (x - mx) * (1 + 0.07 * q); y = my + (y - my) * (1 + 0.07 * q);
+    }
     if (S.mOrbit) { const a = tt * 0.35, dx = x - mx, dy = y - my; x = mx + dx * Math.cos(a) - dy * Math.sin(a); y = my + dx * Math.sin(a) + dy * Math.cos(a); }
     if (S.mFloat) { const [a1, b1] = wob(i, 1.3, 0.7); x += S.drift * a1; y += S.drift * 0.8 * b1; }
     if (S.mPulse) r *= 1 + 0.14 * Math.sin(tt * 2 + i * 1.9);
@@ -1677,6 +1686,9 @@ const composeBox = h('div', {},
   chips('Handles', [{ value: true, label: 'Show' }, { value: false, label: 'Hide' }], (v) => S.showHandles === v, (v) => set('showHandles', v)),
   h('div', { class: 'field' }, h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: addBall }, 'Add'), h('button', { class: 'btn', onclick: holeBall }, 'Hole'), h('button', { class: 'btn', onclick: delBall }, 'Delete'), h('button', { class: 'btn', onclick: randomBalls }, 'Random')), h('div', { class: 'btn-row', style: 'margin-top:8px' }, h('button', { class: 'btn', onclick: resetP }, 'Reset to P'), h('button', { class: 'btn', onclick: clearBalls }, 'Clear'))),
   ), () => !S.pattern),
+  slider('Heartbeat', 'beat', 0, 1, 0.01, fmt(2)),
+  showIf(slider('Beats per minute', 'beatRate', 30, 140, 1, fmt(0)), () => S.beat > 0),
+  showIf(slider('Beat travel', 'beatTravel', 0, 0.6, 0.01, fmt(2)), () => S.beat > 0),
   chips('Motion', [{ value: 'mFloat', label: 'Float' }, { value: 'mPulse', label: 'Pulse' }, { value: 'mOrbit', label: 'Orbit' }, { value: 'mMagnet', label: 'Magnet' }], (v) => S[v], (v) => set(v, !S[v])),
   h('div', { class: 'field' }, dataBox, h('div', { class: 'btn-row', style: 'margin-top:8px' },
     h('button', { class: 'btn', onclick: async () => { const j = JSON.stringify({ balls: S.balls.map((b) => ({ x: Math.round(b.x), y: Math.round(b.y), r: Math.round(b.r), hole: !!b.hole })), blend: S.blend }); dataBox.value = j; try { await navigator.clipboard.writeText(j); } catch (e) {} } }, 'Copy data'),
@@ -2042,7 +2054,7 @@ const words = (w) => w.split(' ');
 const PARTS = {
   Source: words('dotScale source text family face weight size track lineH align textCase wide slant textRot textX textY fit pattern patType patScale patDot patFall patRot patSpin patBlend patX patY patCount patRings patRingsR patCols patRows patStagger patN patTilt balls blend newR'),
   Deform: words('points fringe showHandles'),
-  Motion: words('heatTrail monoHeat heatMove heatSize heatPull spread drift speed cursor mFloat mPulse mOrbit mMagnet'),
+  Motion: words('heatTrail monoHeat heatMove heatSize heatPull spread drift speed cursor mFloat mPulse mOrbit mMagnet beat beatRate beatTravel'),
   Shape: words('gooBlur thr softEdge detail rough depth depthAuto depthFrac soft round'),
   Color: words('heatRamp style mat env tint look ground ink base outline palette ramp rampMode harmony hueShift chroma dirAmt dirAng whiteAmt bright contrast gain shift repeat bands warpAmt warpScale warpSpeed octaves'),
   Light: words('flat3d lightAmt gloss shin rim rimPow rimCol shade relief lightAng bloom bloomSize shadow shadowDist'),
