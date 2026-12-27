@@ -1163,7 +1163,7 @@ function heatSpots(k) {
   return size;
 }
 function renderHeat() {
-  const k = SW / W, half = Math.min(Math.max(autoD, 4), SW * (S.mat === 0 && S.monoHeat === 'beat' ? 0.022 : 0.012));   // on beat the color reaches into big dots
+  const k = SW / W, half = Math.min(Math.max(autoD, 4), SW * (S.mat === 0 && S.monoHeat === 'beat' ? 0.022 * S.heatSize : 0.012));   // on beat the color reaches into big dots
   pass(COVER, T.h0, () => bindTex(COVER, 0, 'uSd', T.sd.tex));
   let from = T.h0, done = 0;
   [0.25, 0.55, 0.95, 1.5].forEach((m, i) => { const sigma = half * m, to = T['h' + (i + 1)]; blur(from.tex, to, Math.sqrt(sigma * sigma - done * done)); done = sigma; from = to; });
@@ -1311,6 +1311,7 @@ function effBalls() {
   const out = [];
   for (let i = 0; i < n; i++) {
     let { x, y, r, hole, k, rot } = base[i];
+    if (!S.pattern && S.spread !== 1) { x = mx + (x - mx) * S.spread; y = my + (y - my) * S.spread; }
     if (S.beat) {
       const q = beatAt((t * S.beatRate) / 60 - (Math.hypot(x - mx, y - my) / far) * S.beatTravel) * S.beat;
       r *= 1 + 0.9 * q; x = mx + (x - mx) * (1 + 0.07 * q); y = my + (y - my) * (1 + 0.07 * q);
@@ -1931,7 +1932,7 @@ const moveChips = chips('Heat follows', [{ value: 'mouse', label: 'Mouse' }, { v
 const monoBox = h('div', {}, monoChips);
 const trailSlider = slider('Trail', 'heatTrail', 0, 1, 0.01, fmt(2));
 const heatBox = h('div', {}, moveChips, trailSlider,
-  slider('Heat size', 'heatSize', 0.4, 2.5, 0.05, fmt(2)), slider('Pull', 'heatPull', 0, 2, 0.05, fmt(2)));
+  slider('Heat size', 'heatSize', 0.4, 2.5, 0.05, fmt(2)), showIf(slider('Pull', 'heatPull', 0, 2, 0.05, fmt(2)), () => !(S.mat === 0 && S.monoHeat === 'beat')));
 refreshers.push(() => { const mono = S.mat === 0 && S.look === 'mono'; monoBox.hidden = !mono; heatBox.hidden = !heatActive(); moveChips.hidden = S.mat !== 17; trailSlider.hidden = ['float', 'beat'].includes(S.mat === 17 ? S.heatMove : S.monoHeat); canvas.style.touchAction = heatActive() ? 'none' : ''; });
 const paintBox = h('div', {},
   chips('Draw on grid', [{ value: false, label: 'Off' }, { value: true, label: 'On' }], (v) => S.paint === v, (v) => {
@@ -1958,8 +1959,10 @@ controls.append(
   section('Deform', meltBox),
   section('Motion',
     monoBox, heatBox,
-    slider('Spread', 'spread', 0.5, 1.4, 0.01, fmt(2)), slider('Drift', 'drift', 0, 200, 1, fmt(0, 'px')),
-    slider('Speed', 'speed', 0, 2, 0.01, fmt(2)), slider('Pointer blob', 'cursor', 0, 260, 1, fmt(0, 'px'))),
+    showIf(slider('Spread', 'spread', 0.5, 1.4, 0.01, fmt(2)), () => !(S.source === 'balls' && S.pattern)),
+    showIf(slider('Drift', 'drift', 0, 200, 1, fmt(0, 'px')), () => S.source !== 'balls' || S.mFloat),
+    showIf(slider('Speed', 'speed', 0, 2, 0.01, fmt(2)), () => S.source !== 'balls' || S.mFloat || S.mPulse || S.mOrbit || S.pattern || S.points.length > 0 || (heatActive() && (S.mat === 17 ? S.heatMove : S.monoHeat) === 'float')),
+    showIf(slider('Pointer blob', 'cursor', 0, 260, 1, fmt(0, 'px')), () => !heatActive())),
   section('Goo',
     slider('Blur', 'gooBlur', 0, 40, 0.5, fmt(1)), slider('Threshold', 'thr', 0.15, 0.85, 0.01, fmt(2)),
     slider('Soft edge', 'softEdge', 0, 80, 1, fmt(0, 'px')),
