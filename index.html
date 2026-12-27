@@ -1992,9 +1992,33 @@ controls.append(
     showIf(h('div', { class: 'btn-row', style: 'margin-top:8px' }, h('button', { class: 'btn', onclick: downloadSVG }, 'SVG outline'), h('button', { class: 'btn', onclick: copySVG }, 'Copy SVG')), () => S.source === 'balls')),
 );
 
+const hosted = (() => { try { return JSON.parse(localStorage.getItem('metaball-relay') || '{}'); } catch (e) { return {}; } })();
+const newKey = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+let relay = null, relayNote = '', relayRetry = 0, relayPing = 0;
+const relayBase = () => (hosted.url || '').trim().replace(/\/+$/, '');
+const relayOk = () => /^https:\/\/[^/]+$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(relayBase());
+const keepRelay = () => { try { localStorage.setItem('metaball-relay', JSON.stringify(hosted)); } catch (e) {} };
+{
+  const address = h('input', { class: 'text-input', type: 'url', placeholder: 'Relay address', spellcheck: false });
+  address.value = hosted.url || '';
+  address.addEventListener('change', () => { hosted.url = address.value; keepRelay(); relayStart(); });
+  const note = h('div', { class: 'hint' }), copyRow = h('div', { class: 'btn-row', style: 'margin-top:8px' },
+    h('button', { class: 'btn', onclick: async () => {
+      const mine = `${relayBase()}/mcp/${hosted.key}`;
+      try { await navigator.clipboard.writeText(mine); relayNote = 'Address copied. Keep it private.'; } catch (e) { prompt('Your private address', mine); }
+      refresh();
+    } }, 'Copy address'),
+    h('button', { class: 'btn', onclick: () => { hosted.key = newKey(); keepRelay(); relayStart(); } }, 'New address'));
+  controls.append(section('Claude',
+    h('div', { class: 'field' }, address),
+    chips('Connect to Claude', [{ value: false, label: 'Off' }, { value: true, label: 'On' }], (v) => !!hosted.on === v, (v) => { hosted.on = v; keepRelay(); relayStart(); }),
+    copyRow, note));
+  refreshers.push(() => { copyRow.hidden = !(hosted.on && hosted.key); note.textContent = relayNote; });
+}
+
 // ---------- accordion: the blocks above grouped into topics, one open at a time ----------
 const TOPICS = { Style: ['Style'], Source: ['Source'], Deform: ['Deform'], Motion: ['Motion'], Shape: ['Goo', 'Shape depth'], Color: ['Look', 'Color', 'Intensity', 'Flow'],
-  Light: ['Light', 'Glow and shadow'], Finish: ['Outline', 'Grain'], Export: ['Export'] };
+  Light: ['Light', 'Glow and shadow'], Finish: ['Outline', 'Grain'], Export: ['Export'], Claude: ['Claude'] };
 const blocks = Object.fromEntries([...controls.children].map((el) => [el.querySelector('.section-label').textContent, el]));
 let openTopic = 'Source';
 try { openTopic = localStorage.getItem('metaball-topic') ?? openTopic; } catch (e) {}
@@ -2146,8 +2170,35 @@ if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
     await fetch('/reply', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   };
 }
+// ---------- the hosted relay: the same live link for claude.ai, off until switched on ----------
+function relayStop() {
+  clearTimeout(relayRetry); clearInterval(relayPing);
+  if (relay) { relay.onclose = null; relay.close(); relay = null; }
+}
+function relayStart() {
+  relayStop();
+  if (!hosted.on) { relayNote = ''; return refresh(); }
+  if (!relayOk()) { hosted.on = false; relayNote = 'Paste the relay address first, it starts with https'; return refresh(); }
+  if (!hosted.key) hosted.key = newKey();
+  keepRelay(); relayNote = 'Connecting';
+  relay = new WebSocket(`${relayBase().replace(/^http/, 'ws')}/tab/${hosted.key}`);
+  relay.onopen = () => { relayNote = 'Connected'; relayPing = setInterval(() => relay.send('ping'), 30000); refresh(); };
+  relay.onmessage = (e) => {
+    if (e.data === 'pong') return;
+    const { id, cmd, args } = JSON.parse(e.data);
+    try { relay.send(JSON.stringify({ id, result: liveRun(cmd, args) })); } catch (err) { relay.send(JSON.stringify({ id, error: String(err.message || err) })); }
+  };
+  relay.onclose = (e) => {
+    clearInterval(relayPing);
+    if (e.code === 4000) relayNote = 'Moved to a newer tab';
+    else { relayNote = 'Not connected, trying again'; relayRetry = setTimeout(relayStart, 4000); }
+    refresh();
+  };
+  refresh();
+}
 document.fonts.addEventListener('loadingdone', () => { layoutDirty = true; dirty = true; });
 document.fonts.load(`900 80px "${S.font}"`).catch(() => {}).finally(() => { layoutDirty = true; dirty = true; });
+if (hosted.on) relayStart();
 requestAnimationFrame(loop);
 </script>
 </body>

@@ -55,3 +55,14 @@ claude mcp add metaball-effects -- node /path/to/metaball-effects/mcp/server.mjs
 ```
 
 For live work, open http://localhost:7337 while the server is running. The assistant can then read the current settings, change them and take a picture of the preview. The link stays on this computer.
+
+## Claude in the browser (hosted relay)
+
+`relay/worker.mjs` runs on Cloudflare Workers and connects a claude.ai chat to your open tab.
+
+1. In the Cloudflare dashboard, create a Worker from this repository (Workers Builds). The defaults in `wrangler.jsonc` are enough.
+2. In the tool, open **Claude**, paste the Worker address, turn on **Connect to Claude** and copy your private address.
+3. In claude.ai, add that address as a custom connector with no authentication.
+
+Anyone who has the private address can see and change your tab while the switch is on. **New address** replaces it.
+

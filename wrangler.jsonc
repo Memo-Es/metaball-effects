@@ -1,0 +1,10 @@
+// The hosted relay (relay/worker.mjs). Cloudflare builds and deploys it from this repository.
+{
+  "name": "metaball-live",
+  "main": "relay/worker.mjs",
+  "compatibility_date": "2026-01-01",
+  "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": false }],
+  "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "Room" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "observability": { "enabled": false }
+}
