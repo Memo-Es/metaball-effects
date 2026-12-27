@@ -2152,10 +2152,16 @@ function liveRun(cmd, args) {
     return out.toDataURL('image/png').split(',')[1];
   }
   if (cmd === 'apply') {
-    const { dotScale, ...set_ } = args.settings;
-    applySettings(set_);
+    const { dotScale, saveAs, ...set_ } = args.settings;
+    if (Object.keys(set_).length) applySettings(set_);
     if (dotScale > 0) set('dotScale', dotScale);
     refresh(); drawOverlay();
+    const name = String(saveAs ?? '').trim().slice(0, 40);
+    if (name) {   // the same save as the Save look button, a look with this name is replaced
+      const replaced = saved.some((l) => l.name === name);
+      lookName.value = name; saveLook();
+      return { ...snapshot(), savedAs: name, replaced, savedLooks: saved.map((l) => l.name) };
+    }
   }
   return snapshot();
 }

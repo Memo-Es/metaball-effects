@@ -9,7 +9,7 @@ export function makeTools(html, where) {
     { name: 'list_options', description: 'List the styles and the setting names, grouped by topic.', inputSchema: none },
     { name: 'make_link', description: 'Build a link that opens the tool with these settings, for example {"source":"text","text":"Fluid","style":"Ring"}. source is balls, text or svg. points is a list of {x,y,r,type,amt,motion} on a 1600 by 900 frame.', inputSchema: settings },
     { name: 'get_current', description: `Read every setting of the tool as it is on screen now (${where}).`, inputSchema: none },
-    { name: 'change_current', description: 'Change settings on the open tool, in real time. Send only what should change. dotScale resizes all dots together.', inputSchema: settings },
+    { name: 'change_current', description: 'Change settings on the open tool, in real time. Send only what should change. dotScale resizes all dots together. saveAs saves what is then on screen as a saved look with that name, replacing a look of the same name.', inputSchema: settings },
     { name: 'see_current', description: 'Return a picture of what the open tool is showing now.', inputSchema: none },
   ];
   const text = (t) => [{ type: 'text', text: t }];
@@ -26,7 +26,10 @@ export function makeTools(html, where) {
     if (name === 'list_options') return text(JSON.stringify({ styles, settings: parts, deformTypes: ['melt', 'smear', 'attract', 'bulge', 'twirl', 'ripple', 'drop'], movements: ['still', 'pulse', 'bounce', 'orbit', 'wander', 'follow'] }));
     if (name === 'make_link') return text(link(check(args?.settings ?? {})));
     if (name === 'get_current') return text(JSON.stringify(await ask('state')));
-    if (name === 'change_current') return text(JSON.stringify(await ask('apply', { settings: check(args?.settings ?? {}) })));
+    if (name === 'change_current') {
+      const { saveAs, ...set } = args?.settings ?? {};
+      return text(JSON.stringify(await ask('apply', { settings: { ...check(set), saveAs } })));
+    }
     if (name === 'see_current') return [{ type: 'image', data: await ask('screenshot'), mimeType: 'image/png' }];
     throw new Error(`Unknown tool: ${name}`);
   }
