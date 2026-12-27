@@ -1049,7 +1049,8 @@ const HEAT = program(HEAD + `
 uniform sampler2D uSd, uM, uH1, uH2, uH3, uH4, uLut;
 uniform float uThr; uniform int uUseMask;
 uniform vec2 uRes; uniform vec4 uSpot[4]; uniform vec2 uDrag[4]; uniform float uPull, uWave, uTime;
-uniform vec3 uGround, uInk, uHeat[6]; uniform int uMono; uniform float uFull; out vec4 o;
+uniform vec3 uGround, uInk, uHeat[6]; uniform int uMono; uniform float uFull; uniform vec4 uBeat; uniform float uTravel; out vec4 o;
+float bump(float p, float at, float w){ float d = fract(p - at + 0.5) - 0.5; return exp(-d * d / (w * w)); }
 float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   vec4 h = fract(sin(vec4(0.0, 1.0, 57.0, 58.0) + dot(i, vec2(1.0, 57.0))) * 43758.5453);
   return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y); }
@@ -1068,6 +1069,10 @@ vec3 shade(vec2 frag){
     vec2 z = p / (uWave * 2.4);
     float k = uFull * smoothstep(0.52, 0.86, 0.7 * noise(z + vec2(uTime * 0.35, 0.0)) + 0.3 * noise(z * 2.1 - uTime * 0.3));
     heat += k; push += k * uWave * 0.9 * (vec2(noise(z * 1.7 + 3.1 + uTime * 0.25), noise(z * 1.7 + 9.4 - uTime * 0.2)) - 0.5);
+  }
+  if (uBeat.w > 0.0) {   // On beat: each place heats as the heartbeat reaches it, same wave as the dots
+    float ph = uBeat.z - length(p - uBeat.xy) / uBeat.w * uTravel;
+    heat += 1.6 * (bump(ph, 0.12, 0.065) + 0.6 * bump(ph, 0.34, 0.075));
   }
   float hot = 1.0 - exp(-1.3 * heat);
   vec2 at = (p - push * uPull) / size;
@@ -1127,6 +1132,7 @@ function heatSpots(k) {
   const half = Math.max(autoD, 4), size = Math.min(half * 1.7, SW * 0.06) * S.heatSize;
   spotBuf.fill(0); dragBuf.fill(0);
   const mono = monoHeat(), follow = mono ? S.monoHeat === 'hover' : S.heatMove === 'mouse';
+  if (mono && S.monoHeat === 'beat') return size;
   if (follow) {
     if (mono) { const to = pointer ? 1 : 0; if (Math.abs(to - hover) > 0.01) { hover += (to - hover) * 0.1; dirty = true; } else hover = to; if (hover <= 0) { trail = null; return size; } }
     const box = shapeBox(), tx = pointer ? pointer.x * k : trail ? trail.tx : (box[0] + (box[2] - box[0]) * 0.3) * SW, ty = pointer ? pointer.y * k : trail ? trail.ty : (box[1] + box[3]) / 2 * SH;
@@ -1157,12 +1163,22 @@ function heatSpots(k) {
   return size;
 }
 function renderHeat() {
-  const k = SW / W, half = Math.min(Math.max(autoD, 4), SW * 0.012);
+  const k = SW / W, half = Math.min(Math.max(autoD, 4), SW * (S.mat === 0 && S.monoHeat === 'beat' ? 0.022 : 0.012));   // on beat the color reaches into big dots
   pass(COVER, T.h0, () => bindTex(COVER, 0, 'uSd', T.sd.tex));
   let from = T.h0, done = 0;
   [0.25, 0.55, 0.95, 1.5].forEach((m, i) => { const sigma = half * m, to = T['h' + (i + 1)]; blur(from.tex, to, Math.sqrt(sigma * sigma - done * done)); done = sigma; from = to; });
   const size = heatSpots(k);
+  let beat = [0, 0, 0, 0];   // middle of the shape, the phase of the beat, how far the edge is
+  if (S.mat === 0 && S.monoHeat === 'beat') {
+    let mx, my, far = 1;
+    if (S.source === 'balls') {
+      const b = S.pattern ? patBalls(t * S.speed) : S.balls; mx = b.reduce((a, q) => a + q.x, 0) / (b.length || 1); my = b.reduce((a, q) => a + q.y, 0) / (b.length || 1);
+      b.forEach((q) => { far = Math.max(far, Math.hypot(q.x - mx, q.y - my)); }); mx *= k; my *= k; far *= k;
+    } else { const box = shapeBox(); mx = (box[0] + box[2]) / 2 * SW; my = (box[1] + box[3]) / 2 * SH; far = Math.hypot((box[2] - box[0]) * SW, (box[3] - box[1]) * SH) / 2; }
+    beat = [mx, my, (t * S.beatRate) / 60, far];
+  }
   pass(HEAT, null, () => {
+    gl.uniform4fv(uni(HEAT, 'uBeat'), beat); setU(HEAT, 'uTravel', S.beatTravel);
     bindTex(HEAT, 0, 'uSd', T.sd.tex); bindTex(HEAT, 1, 'uH1', T.h1.tex); bindTex(HEAT, 2, 'uH2', T.h2.tex); bindTex(HEAT, 3, 'uH3', T.h3.tex); bindTex(HEAT, 4, 'uH4', T.h4.tex); bindTex(HEAT, 5, 'uLut', lutTex); bindTex(HEAT, 6, 'uM', T.mask.tex);
     setU(HEAT, 'uThr', S.thr); setI(HEAT, 'uUseMask', S.source === 'balls' && !S.points.length ? 0 : 1);
     gl.uniform4fv(uni(HEAT, 'uSpot[0]'), spotBuf); gl.uniform2fv(uni(HEAT, 'uDrag[0]'), dragBuf);
@@ -1910,13 +1926,13 @@ function applyStyle(name) {
 const gradOnly = () => S.look === 'gradient';
 const genOn = () => S.look === 'duotone' || S.look === 'spectrum' || (S.look === 'gradient' && S.rampMode === 'gen');
 
-const monoChips = chips('Thermal effect', [{ value: 'off', label: 'Off' }, { value: 'hover', label: 'On hover' }, { value: 'float', label: 'Floating' }], (v) => S.monoHeat === v, (v) => set('monoHeat', v));
+const monoChips = chips('Thermal effect', [{ value: 'off', label: 'Off' }, { value: 'hover', label: 'On hover' }, { value: 'float', label: 'Floating' }, { value: 'beat', label: 'On beat' }], (v) => S.monoHeat === v, (v) => set('monoHeat', v));
 const moveChips = chips('Heat follows', [{ value: 'mouse', label: 'Mouse' }, { value: 'float', label: 'Floating' }], (v) => S.heatMove === v, (v) => set('heatMove', v));
 const monoBox = h('div', {}, monoChips);
 const trailSlider = slider('Trail', 'heatTrail', 0, 1, 0.01, fmt(2));
 const heatBox = h('div', {}, moveChips, trailSlider,
   slider('Heat size', 'heatSize', 0.4, 2.5, 0.05, fmt(2)), slider('Pull', 'heatPull', 0, 2, 0.05, fmt(2)));
-refreshers.push(() => { const mono = S.mat === 0 && S.look === 'mono'; monoBox.hidden = !mono; heatBox.hidden = !heatActive(); moveChips.hidden = S.mat !== 17; trailSlider.hidden = (S.mat === 17 ? S.heatMove : S.monoHeat) === 'float'; canvas.style.touchAction = heatActive() ? 'none' : ''; });
+refreshers.push(() => { const mono = S.mat === 0 && S.look === 'mono'; monoBox.hidden = !mono; heatBox.hidden = !heatActive(); moveChips.hidden = S.mat !== 17; trailSlider.hidden = ['float', 'beat'].includes(S.mat === 17 ? S.heatMove : S.monoHeat); canvas.style.touchAction = heatActive() ? 'none' : ''; });
 const paintBox = h('div', {},
   chips('Draw on grid', [{ value: false, label: 'Off' }, { value: true, label: 'On' }], (v) => S.paint === v, (v) => {
     S.paint = v; if (v) { S.pattern = false; S.balls = []; S.sel = -1; S.blend = 4; S.drift = 0; S.spread = 1; S.cursor = 0; } dirty = true; refresh(); }),
