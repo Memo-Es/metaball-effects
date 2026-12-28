@@ -1095,6 +1095,79 @@ void main(){   // four samples a pixel keep the thin bands and dragged edges cle
   o = vec4(col + (fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.0058)))) - 0.5) / 255.0, 1.0);
 }`);
 
+// ---------- stretch: ink pulled out of one spot, coloured by how much of its path was ink ----------
+// accumulation of samples along a drag vector, after GPU Gems 3 chapter 27
+const STRETCH = program(HEAD + `
+uniform sampler2D uSd, uRamp; uniform vec2 uRes, uC, uD, uR; uniform vec3 uGround, uInk; out vec4 o;
+${SAMPLING}
+float ink(float d, float soft){ return smoothstep(0.0, 1.0, clamp(0.5 - d / (2.0 * soft), 0.0, 1.0)); }
+void main(){
+  vec2 size = vec2(textureSize(uSd, 0)), p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uRes * size;
+  float d0 = bicubic(uSd, p / size).r, aa = fwidth(d0) * 0.7 + 1e-4;
+  vec3 col = mix(uGround, uInk, ink(d0, aa));
+  float len = length(uD);
+  if (len > 0.5) {
+    vec2 u = uD / len, at = p - uC;
+    float al = dot(at, u) / uR.x, ac = dot(at, vec2(-u.y, u.x)) / uR.y, w = exp(-al * al - ac * ac), moved = len * w;
+    if (moved > 0.05) {
+      float acc = 0.0;
+      for (int i = 0; i < 64; i++) {   // the further a sample is dragged the softer it gets, so the pull dissolves at its end
+        float t = float(i) / 63.0;
+        acc += ink(texture(uSd, (p - uD * w * t) / size).r, aa + moved * 0.34 * t);
+      }
+      float v = acc / 64.0;
+      vec3 pulled = mix(uGround, texture(uRamp, vec2(v, 0.5)).rgb, smoothstep(0.0, 0.14, v));
+      col = mix(col, pulled, smoothstep(0.0, size.x * 0.015, moved));
+    }
+  }
+  o = vec4(col + (fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.0058)))) - 0.5) / 255.0, 1.0);
+}`);
+const rampTex = makeTex(512, 1, 'u');
+let rampKey = '';
+function stretchRamp() {   // the six heat colours, then the ink, eased in OKLab so no stop leaves a crease
+  const key = S.heatRamp.join() + S.ink; if (key === rampKey) return; rampKey = key;
+  const lin = (c) => hex3Early(c).map((v) => v ** 2.2), mul = (m, v) => m.map((r) => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]);
+  const A = [[0.4122, 0.5363, 0.0514], [0.2119, 0.6807, 0.1074], [0.0883, 0.2817, 0.6299]], B = [[0.2105, 0.7936, -0.0041], [1.978, -2.4286, 0.4506], [0.0259, 0.7828, -0.8087]];
+  const Ai = [[4.0767, -3.3077, 0.231], [-1.2684, 2.6098, -0.3413], [-0.0042, -0.7035, 1.7076]], Bi = [[1, 0.3963, 0.2158], [1, -0.1056, -0.0639], [1, -0.0895, -1.2915]];
+  const xs = [0.035, 0.11, 0.24, 0.4, 0.57, 0.76, 0.97], L = [...S.heatRamp.slice(0, 6), S.ink].map((c) => mul(B, mul(A, lin(c)).map(Math.cbrt)));
+  const d = xs.slice(1).map((x, i) => L[i + 1].map((v, j) => (v - L[i][j]) / (x - xs[i])));
+  const m = xs.map((_, i) => [0, 1, 2].map((j) => i === 0 ? d[0][j] : i === 6 ? 0 : d[i - 1][j] * d[i][j] > 0 ? 2 * d[i - 1][j] * d[i][j] / (d[i - 1][j] + d[i][j]) : 0));
+  const px = new Uint8Array(512 * 4);
+  for (let n = 0; n < 512; n++) {
+    const u = Math.min(Math.max(n / 511, xs[0]), xs[6]); let i = 0; while (i < 5 && u > xs[i + 1]) i++;
+    const h = xs[i + 1] - xs[i], t = (u - xs[i]) / h, t2 = t * t, t3 = t2 * t;
+    const c = [0, 1, 2].map((j) => (2 * t3 - 3 * t2 + 1) * L[i][j] + (t3 - 2 * t2 + t) * h * m[i][j] + (-2 * t3 + 3 * t2) * L[i + 1][j] + (t3 - t2) * h * m[i + 1][j]);
+    mul(Ai, mul(Bi, c).map((v) => v ** 3)).forEach((v, j) => { px[n * 4 + j] = Math.round(Math.min(Math.max(v, 0), 1) ** (1 / 2.2) * 255); });
+    px[n * 4 + 3] = 255;
+  }
+  gl.bindTexture(gl.TEXTURE_2D, rampTex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 512, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
+}
+let stretchAim = null;
+function renderStretch() {   // the pull sits low on the right and beats with the heart; under the pointer it follows it
+  stretchRamp();
+  const [x0, y0, x1, y1] = shapeBox(), h = (y1 - y0) * SH;
+  const lead = S.points.find((q) => q.motion === 'pulse'), v = t * S.speed * (lead ? lead.speed : 1);
+  const beat = Math.min(Math.pow(Math.max(Math.sin(v * 7), 0), 6) + 0.6 * Math.pow(Math.max(Math.sin(v * 7 - 1.1), 0), 6), 1);
+  const to = pointer ? 1 : 0; if (Math.abs(to - hover) > 0.01) { hover += (to - hover) * 0.1; dirty = true; } else hover = to;
+  if (pointer) stretchAim = [pointer.x / W * SW, pointer.y / H * SH];
+  const rest = [(x0 + (x1 - x0) * 0.66) * SW, (y0 + (y1 - y0) * 0.51) * SH];
+  let at = rest, dx = 0.111 * h, dy = 0.201 * h, amp = beat;
+  if (hover > 0 && stretchAim) {
+    const ex = stretchAim[0] - (x0 + x1) / 2 * SW, ey = stretchAim[1] - (y0 + y1) / 2 * SH, n = Math.hypot(ex, ey) || 1;
+    at = [rest[0] + (stretchAim[0] - rest[0]) * hover, rest[1] + (stretchAim[1] - rest[1]) * hover];
+    dx += (ex / n * 0.23 * h - dx) * hover; dy += (ey / n * 0.23 * h - dy) * hover; amp = beat + (1 - beat) * hover;
+  }
+  amp *= S.heatPull / 1.4;
+  const c = [at[0] + (pointer ? 0 : dx * 0.55), at[1] + (pointer ? 0 : dy * 0.55)];
+  pass(STRETCH, null, () => {
+    bindTex(STRETCH, 0, 'uSd', T.sd.tex); bindTex(STRETCH, 1, 'uRamp', rampTex);
+    setU(STRETCH, 'uRes', [canvas.width, canvas.height]); setU(STRETCH, 'uC', c); setU(STRETCH, 'uD', [dx * amp, dy * amp]);
+    setU(STRETCH, 'uR', [0.2 * h * S.heatSize / 1.5, 0.167 * h * S.heatSize / 1.5]);
+    setU(STRETCH, 'uGround', hex3(S.ground)); setU(STRETCH, 'uInk', hex3(S.ink));
+  }, canvas.width, canvas.height);
+}
+
 const spotBuf = new Float32Array(16), dragBuf = new Float32Array(8);
 let trail = null, walkers = [], grid = null, gridAt = -99, heatT = 0, hover = 0;
 const monoHeat = () => S.mat === 0 && S.look === 'mono' && S.monoHeat !== 'off';
@@ -1169,6 +1242,7 @@ function heatSpots(k) {
   return size;
 }
 function renderHeat() {
+  if (monoHeat() && S.monoHeat === 'stretch') return renderStretch();
   const k = SW / W, half = Math.min(Math.max(autoD, 4), SW * (S.mat === 0 && S.monoHeat === 'beat' ? 0.022 * S.heatSize : monoHeat() && S.points.some((q) => q.motion === 'pulse') ? 0.014 * S.heatSize : 0.012));   // on beat the color reaches into big dots
   pass(COVER, T.h0, () => bindTex(COVER, 0, 'uSd', T.sd.tex));
   let from = T.h0, done = 0;
@@ -1956,13 +2030,13 @@ function applyStyle(name) {
 const gradOnly = () => S.look === 'gradient';
 const genOn = () => S.look === 'duotone' || S.look === 'spectrum' || (S.look === 'gradient' && S.rampMode === 'gen');
 
-const monoChips = chips('Thermal effect', [{ value: 'off', label: 'Off' }, { value: 'hover', label: 'On hover' }, { value: 'float', label: 'Floating' }, { value: 'beat', label: 'On beat' }], (v) => S.monoHeat === v, (v) => set('monoHeat', v));
+const monoChips = chips('Thermal effect', [{ value: 'off', label: 'Off' }, { value: 'hover', label: 'On hover' }, { value: 'float', label: 'Floating' }, { value: 'beat', label: 'On beat' }, { value: 'stretch', label: 'Stretch' }], (v) => S.monoHeat === v, (v) => set('monoHeat', v));
 const moveChips = chips('Heat follows', [{ value: 'mouse', label: 'Mouse' }, { value: 'float', label: 'Floating' }], (v) => S.heatMove === v, (v) => set('heatMove', v));
 const monoBox = h('div', {}, monoChips);
 const trailSlider = slider('Trail', 'heatTrail', 0, 1, 0.01, fmt(2));
 const heatBox = h('div', {}, moveChips, trailSlider,
   slider('Heat size', 'heatSize', 0.4, 2.5, 0.05, fmt(2)), showIf(slider('Pull', 'heatPull', 0, 2, 0.05, fmt(2)), () => !(S.mat === 0 && S.monoHeat === 'beat')));
-refreshers.push(() => { const mono = S.mat === 0 && S.look === 'mono'; monoBox.hidden = !mono; heatBox.hidden = !heatActive(); moveChips.hidden = S.mat !== 17; trailSlider.hidden = ['float', 'beat'].includes(S.mat === 17 ? S.heatMove : S.monoHeat); canvas.style.touchAction = heatActive() ? 'none' : ''; });
+refreshers.push(() => { const mono = S.mat === 0 && S.look === 'mono'; monoBox.hidden = !mono; heatBox.hidden = !heatActive(); moveChips.hidden = S.mat !== 17; trailSlider.hidden = ['float', 'beat', 'stretch'].includes(S.mat === 17 ? S.heatMove : S.monoHeat); canvas.style.touchAction = heatActive() ? 'none' : ''; });
 const paintBox = h('div', {},
   chips('Draw on grid', [{ value: false, label: 'Off' }, { value: true, label: 'On' }], (v) => S.paint === v, (v) => {
     S.paint = v; if (v) { S.pattern = false; S.balls = []; S.sel = -1; S.blend = 4; S.drift = 0; S.spread = 1; S.cursor = 0; } dirty = true; refresh(); }),
