@@ -202,7 +202,7 @@ const S = {
   source: 'text', fit: 0.7, text: 'Fluid', font: 'Archivo Black', family: 'Archivo Black', face: 0, weight: 900, track: 0, lineH: 1, align: 'center', textCase: 'none', wide: 1, slant: 0, textRot: 0, textX: 0, textY: 0, size: 430,
   spread: 1.0, drift: 45, speed: 0.5, cursor: 120,
   gooBlur: 10, thr: 0.45, detail: 'Fine', rough: 0,
-  globeStep: 0.31,
+  globeStep: 0.31, globeShape: 'eye',
   stretchTwist: 2,
   depth: 80, soft: 20, round: 0.6,
   palette: 'blueRed', ground: '#ffffff', outline: '#2f6fe0', outlineOn: false, outlineW: 5,
@@ -1362,13 +1362,16 @@ function globeGrid(step) {
 }
 const EYE_REST = { x: 0.2, y: 0.36 }, eye = { ...EYE_REST };
 const globeOn = () => S.source === 'balls' && S.pattern && S.patType === 'globe';
+const ARROW = new Set('-1,-1 -2,1 -1,0 0,-1 1,-2 -1,1 0,0 1,-1 0,1 1,0 1,1'.split(' '));   // grid cells of an arrow pointing up and right
+const arrowOn = () => globeOn() && S.globeShape === 'arrow';
+const eyeRest = () => (S.globeShape === 'arrow' ? { x: 0.34, y: 0.34 } : EYE_REST);
 function lookAt() {   // ease the focal point toward the pointer, like an eye
-  let x = EYE_REST.x, y = EYE_REST.y;
+  let { x, y } = eyeRest();
   if (pointer) { x = (pointer.x - W / 2 - S.patX) / S.patScale * 0.7; y = -(pointer.y - H / 2 - S.patY) / S.patScale * 0.7; const m = Math.hypot(x, y); if (m > 0.66) { x *= 0.66 / m; y *= 0.66 / m; } }
   if (Math.hypot(x - eye.x, y - eye.y) < 0.001) return;
   eye.x += (x - eye.x) * 0.12; eye.y += (y - eye.y) * 0.12; dirty = true;
 }
-const curBlend = () => (S.pattern ? S.patBlend : S.blend);
+const curBlend = () => (S.pattern ? S.patBlend * (arrowOn() ? 0.6 : 1) : S.blend);   // the arrow keeps its holes with less goo
 function beatOrigin(balls) {   // where a heartbeat starts: the globe's focal point, else the middle of the balls
   if (globeOn()) return [W / 2 + S.patX + S.patScale * eye.x, H / 2 + S.patY - S.patScale * eye.y];
   const n = balls.length || 1;
@@ -1397,14 +1400,16 @@ function patBalls(tt) {
     for (let i = 0; i < N; i++) { const rad = R * Math.sqrt((i + 0.5) / N), a = i * 2.399963, [x, y] = rotp(Math.cos(a) * rad, Math.sin(a) * rad); push(x, y, sp * 0.5 * S.patDot * fall(rad / R)); }
   } else if (S.patType === 'globe') {   // a square grid wrapped on a globe, biggest at the focal point, which follows the pointer
     const fz = Math.sqrt(Math.max(0.05, 1 - eye.x * eye.x - eye.y * eye.y)), F = [eye.x, eye.y, fz], el = Math.hypot(F[2], F[0]), e1 = [F[2] / el, 0, -F[0] / el];
-    const e2 = [F[1] * e1[2] - F[2] * e1[1], F[2] * e1[0] - F[0] * e1[2], F[0] * e1[1] - F[1] * e1[0]], c = Math.cos(rot + 0.698), sn = Math.sin(rot + 0.698);
+    const e2 = [F[1] * e1[2] - F[2] * e1[1], F[2] * e1[0] - F[0] * e1[2], F[0] * e1[1] - F[1] * e1[0]], arrow = S.globeShape === 'arrow', turn = rot + (arrow ? 0 : 0.698), c = Math.cos(turn), sn = Math.sin(turn);   // the arrow needs an upright grid
     const step = Math.max(0.18, S.globeStep);
     for (const [a, b, rho] of globeGrid(step)) {
       if (out.length >= 128) break;
       const s1 = rho ? Math.sin(rho) / rho : 1, u = (a * c - b * sn) * s1, v = (a * sn + b * c) * s1, cr0 = Math.cos(rho);
       const d = [0, 1, 2].map((i) => F[i] * cr0 + e1[i] * u + e2[i] * v), z = d[2];
       if (z < 0.12) continue;
-      const px = cx + R * d[0], py = cy - R * d[1], size = R * step * (0.07 + 0.56 * Math.exp(-((rho / 0.78) ** 2))) * (0.6 + 0.4 * z) * (S.patDot / 0.82);
+      const on = arrow && ARROW.has(Math.round(a / step) + ',' + Math.round(b / step));
+      const fill = arrow ? (on ? 0.53 : 0.07 + 0.36 * Math.exp(-((rho / 0.9) ** 2))) : 0.07 + 0.56 * Math.exp(-((rho / 0.78) ** 2));
+      const px = cx + R * d[0], py = cy - R * d[1], size = R * step * fill * (0.6 + 0.4 * z) * (S.patDot / 0.82);
       out.push({ x: px, y: py, r: Math.max(2, size), k: Math.max(0.22, z), rot: Math.atan2(py - cy, px - cx) });
     }
   } else {   // sphere: dots on a globe, squashed along the radius toward the edge
@@ -1808,6 +1813,7 @@ const patBox = h('div', {},
     chips('Layout', [{ value: false, label: 'Square' }, { value: true, label: 'Staggered' }], (v) => S.patStagger === v, (v) => set('patStagger', v))), () => S.patType === 'grid'),
   showIf(slider('Dots', 'patN', 12, 128, 1, fmt(0)), () => S.patType === 'spiral'),
   slider('Dot size', 'patDot', 0.15, 1.1, 0.01, fmt(2)),
+  showIf(chips('Shape', [{ value: 'eye', label: 'Eye' }, { value: 'arrow', label: 'Arrow' }], (v) => S.globeShape === v, (v) => set('globeShape', v)), () => S.patType === 'globe'),
   showIf(slider('Spacing', 'globeStep', 0.18, 0.5, 0.005, fmt(3)), () => S.patType === 'globe'),
   showIf(slider('Size falloff', 'patFall', -1, 1, 0.01, fmt(2)), () => S.patType !== 'globe'),
   showIf(slider('Tilt', 'patTilt', -60, 60, 1, fmt(0, '°')), () => S.patType === 'sphere'),
@@ -2195,7 +2201,7 @@ showTopics();
 // ---------- saved looks: a full snapshot, applied whole or one topic at a time ----------
 const words = (w) => w.split(' ');
 const PARTS = {
-  Source: words('dotScale source sample text family face weight size track lineH align textCase wide slant textRot textX textY fit pattern patType globeStep patScale patDot patFall patRot patSpin patBlend patX patY patCount patRings patRingsR patCols patRows patStagger patN patTilt balls blend newR'),
+  Source: words('dotScale source sample text family face weight size track lineH align textCase wide slant textRot textX textY fit pattern patType globeShape globeStep patScale patDot patFall patRot patSpin patBlend patX patY patCount patRings patRingsR patCols patRows patStagger patN patTilt balls blend newR'),
   Deform: words('points fringe showHandles'),
   Motion: words('heatTrail monoHeat heatMove heatSize heatPull stretchTwist spread drift speed cursor mFloat mPulse mOrbit mMagnet beat beatRate beatTravel'),
   Shape: words('gooBlur thr softEdge detail rough depth depthAuto depthFrac soft round'),
@@ -2229,6 +2235,7 @@ function applySettings(set_, part) {
     S[k] = copy(v);
   }
   if (set_.balls !== undefined && want.includes('balls')) S.dotScale = 1;
+  if (set_.balls !== undefined && set_.patType !== undefined && set_.globeShape === undefined && want.includes('globeShape')) S.globeShape = 'eye';   // looks saved before there was a shape
   if (want.includes('points')) { S.points = (Array.isArray(S.points) ? S.points : []).slice(0, 8).map((q) => ({ x: 800, y: 450, r: 260, type: 'melt', amt: 0.5, motion: 'still', speed: 1, seed: 1, ...q })); S.ptSel = S.points.length - 1; }
   if (want.includes('family') && set_.family && LIB.has(set_.family)) pickFace(set_.family, LIB.get(set_.family).faces[set_.face] ? set_.face : 0);
   if (!SIMS[S.detail]) S.detail = detail;
