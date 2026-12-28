@@ -1121,10 +1121,20 @@ void main(){
   vec3 col = mix(uGround, uInk, ink(d0, aa));
   float len = length(uD);
   if (uN > 0) {
-    float moved = length(warp(p, 1.0) - warp(p, 0.0));
+    vec2 dir = vec2(0.0); float w = 0.0, l0 = 0.0, l1 = 0.0;   // a smear point drags along its radius, as SMEAR does
+    for (int i = 0; i < 8; i++) {
+      if (i >= uN) break;
+      if (uTy[i] != 1) continue;
+      vec2 d = p - uP[i].xy; float R = uP[i].z, k = 1.0 - smoothstep(0.35, 1.0, length(d) / R);
+      if (k > w) { w = k; dir = d / max(length(d), R * 0.35); l1 = R * 0.45 * uP[i].w; l0 = uP0[i].z * 0.45 * uP0[i].w; }
+    }
+    float drag = max(l1 - l0, 0.0) * w * w * (3.0 - 2.0 * w) * 0.45, moved = length(warp(p, 1.0) - warp(p, 0.0)) + drag;
     if (moved > 0.05) {
       float acc = 0.0;
-      for (int i = 0; i < 64; i++) acc += texture(uM, warp(p, float(i) / 63.0) / size).r;
+      for (int i = 0; i < 64; i++) {
+        float f = float(i) / 63.0;
+        acc += texture(uM, (drag > 0.05 ? warp(p - dir * drag * f, 1.0) : warp(p, f)) / size).r;
+      }
       float v = acc / 64.0;
       vec3 pulled = mix(uGround, texture(uRamp, vec2(v, 0.5)).rgb, smoothstep(0.0, 0.14, v));
       col = mix(col, pulled, smoothstep(0.0, size.x * 0.006, moved));
@@ -1169,7 +1179,7 @@ function stretchRamp() {   // the six heat colours, then the ink, eased in OKLab
 let stretchAim = null;
 function renderStretch() {   // the pull sits low on the right and beats with the heart; under the pointer it follows it
   stretchRamp();
-  const beating = S.points.filter((q) => q.motion === 'pulse' && ['attract', 'bulge', 'twirl', 'ripple'].includes(q.type));
+  const beating = S.points.filter((q) => q.motion === 'pulse' && ['smear', 'attract', 'bulge', 'twirl', 'ripple'].includes(q.type));
   const [x0, y0, x1, y1] = shapeBox(), h = (y1 - y0) * SH;
   const lead = S.points.find((q) => q.motion === 'pulse'), v = t * S.speed * (lead ? lead.speed : 1);
   const beat = Math.min(Math.pow(Math.max(Math.sin(v * 7), 0), 6) + 0.6 * Math.pow(Math.max(Math.sin(v * 7 - 1.1), 0), 6), 1);
@@ -1186,7 +1196,7 @@ function renderStretch() {   // the pull sits low on the right and beats with th
   const c = [at[0] + (pointer ? 0 : dx * 0.55), at[1] + (pointer ? 0 : dy * 0.55)];
   pass(STRETCH, null, () => {
     bindTex(STRETCH, 0, 'uSd', T.sd.tex); bindTex(STRETCH, 1, 'uRamp', rampTex); bindTex(STRETCH, 2, 'uM', rawTex);
-    const k = SW / W, list = beating.length ? S.points.filter((q) => ['attract', 'bulge', 'twirl', 'ripple'].includes(q.type)).slice(0, 8) : [];
+    const k = SW / W, list = beating.length ? S.points.filter((q) => ['smear', 'attract', 'bulge', 'twirl', 'ripple'].includes(q.type)).slice(0, 8) : [];
     if (list.length) {
       const rest = new Float32Array(32);   // the same points between beats
       list.forEach((q, i) => { const a = ptState(q), p = q.motion === 'pulse'; rest.set([a.x * k, a.y * k, (p ? q.r * 0.82 : a.r) * k, p ? q.amt * 0.6 : a.amt], i * 4); });
