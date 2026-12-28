@@ -202,7 +202,7 @@ const S = {
   source: 'text', fit: 0.7, text: 'Fluid', font: 'Archivo Black', family: 'Archivo Black', face: 0, weight: 900, track: 0, lineH: 1, align: 'center', textCase: 'none', wide: 1, slant: 0, textRot: 0, textX: 0, textY: 0, size: 430,
   spread: 1.0, drift: 45, speed: 0.5, cursor: 120,
   gooBlur: 10, thr: 0.45, detail: 'Fine', rough: 0,
-  globeStep: 0.31, globeShape: 'eye', imgData: '', imgStep: 24, imgDot: 1, imgContrast: 1.2, imgInvert: false, imgMelt: 0,
+  globeStep: 0.31, globeShape: 'eye', under: [], underColor: '#ad3070', imgData: '', imgStep: 24, imgDot: 1, imgContrast: 1.2, imgInvert: false, imgMelt: 0,
   stretchTwist: 2,
   depth: 80, soft: 20, round: 0.6,
   palette: 'blueRed', ground: '#ffffff', outline: '#2f6fe0', outlineOn: false, outlineW: 5,
@@ -455,6 +455,11 @@ vec4 bicubic(sampler2D t, vec2 uv){
 }
 
 `;
+// a still layer of dots under the liquid body, in its own color (the unfilled dots of a grid)
+const UNDER_GLSL = `uniform vec3 uGroundBase, uUnderCol; uniform sampler2D uUnder; uniform vec2 uUnderRes;
+vec3 groundAt(){ vec2 p = gl_FragCoord.xy / uUnderRes; return mix(uGroundBase, uUnderCol, texture(uUnder, vec2(p.x, 1.0 - p.y)).r); }
+#define uGround groundAt()
+`;
 const FINAL_SRC = `
 uniform sampler2D uM, uSd, uF, uLut, uG, uDome;
 uniform vec4 uBox;
@@ -470,7 +475,7 @@ uniform float uGloss, uShin, uRim, uRimPow, uRelief, uShade, uLightAng;
 uniform float uGrain, uGrainSize;
 uniform int uMat; uniform float uEnv, uTint;
 uniform sampler2D uSm; uniform int uSmearOn; uniform vec3 uFringe;
-uniform vec3 uGround, uOutlineCol;
+${UNDER_GLSL}uniform vec3 uOutlineCol;
 out vec4 o;
 
 // ---- simplex noise, Ian McEwan / Ashima Arts (MIT), as in The Book of Shaders ----
@@ -1073,6 +1078,20 @@ function drawImageDots() {
     if (r < 0.6) continue; rc.beginPath(); rc.arc(q.x, q.y, r, 0, Math.PI * 2); rc.fill();
   }
 }
+const underCv = document.createElement('canvas'); underCv.width = W; underCv.height = H;
+let underTex = null, underKey = null;
+function bindUnder(pr, rw, rh) {
+  const list = S.source === 'balls' && !S.pattern ? S.under : [], key = JSON.stringify(list);
+  gl.activeTexture(gl.TEXTURE7);
+  if (!underTex) { underTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, underTex); for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); }
+  gl.bindTexture(gl.TEXTURE_2D, underTex);
+  if (key !== underKey) {
+    underKey = key; const g = underCv.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.fillStyle = '#fff';
+    for (const q of list) { g.beginPath(); g.arc(q.x, q.y, q.r, 0, Math.PI * 2); g.fill(); }
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, underCv);
+  }
+  setI(pr, 'uUnder', 7); setU(pr, 'uUnderRes', [rw, rh]); setU(pr, 'uGroundBase', hex3(S.ground)); setU(pr, 'uUnderCol', hex3(S.underColor));
+}
 function raster() {
   const k = SW / W;
   rc.setTransform(1, 0, 0, 1, 0, 0); rc.fillStyle = '#000'; rc.fillRect(0, 0, SW, SH);
@@ -1099,7 +1118,7 @@ const HEAT = program(HEAD + `
 uniform sampler2D uSd, uM, uH1, uH2, uH3, uH4, uLut;
 uniform float uThr; uniform int uUseMask;
 uniform vec2 uRes; uniform vec4 uSpot[4]; uniform vec2 uDrag[4]; uniform float uPull, uWave, uTime;
-uniform vec3 uGround, uInk, uHeat[6]; uniform int uMono; uniform float uFull; uniform vec4 uBeat; uniform float uTravel; out vec4 o;
+${UNDER_GLSL}uniform vec3 uInk, uHeat[6]; uniform int uMono; uniform float uFull; uniform vec4 uBeat; uniform float uTravel; out vec4 o;
 float bump(float p, float at, float w){ float d = fract(p - at + 0.5) - 0.5; return exp(-d * d / (w * w)); }
 float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   vec4 h = fract(sin(vec4(0.0, 1.0, 57.0, 58.0) + dot(i, vec2(1.0, 57.0))) * 43758.5453);
@@ -1321,7 +1340,7 @@ function renderHeat() {
     setU(HEAT, 'uThr', S.thr); setI(HEAT, 'uUseMask', S.source === 'balls' && !S.points.length ? 0 : 1);
     gl.uniform4fv(uni(HEAT, 'uSpot[0]'), spotBuf); gl.uniform2fv(uni(HEAT, 'uDrag[0]'), dragBuf);
     setU(HEAT, 'uRes', [canvas.width, canvas.height]); setU(HEAT, 'uPull', S.heatPull); setU(HEAT, 'uWave', size * 0.55); setU(HEAT, 'uTime', t);
-    setU(HEAT, 'uGround', hex3(S.ground)); setU(HEAT, 'uInk', hex3(S.ink));
+    bindUnder(HEAT, canvas.width, canvas.height); setU(HEAT, 'uInk', hex3(S.ink));
     setI(HEAT, 'uMono', monoHeat() ? 1 : 0); setU(HEAT, 'uFull', S.mat === 17 ? 0.85 : 0); gl.uniform3fv(uni(HEAT, 'uHeat[0]'), new Float32Array(S.heatRamp.slice(0, 6).flatMap(hex3Early)));
   }, canvas.width, canvas.height);
 }
@@ -1389,7 +1408,7 @@ function finalUniforms(F, rw, rh) {
   setU(F, 'uGloss', S.gloss); setU(F, 'uShin', S.shin); setU(F, 'uRim', S.rim); setU(F, 'uRimPow', S.rimPow);
   setU(F, 'uRelief', S.relief); setU(F, 'uShade', S.shade); setU(F, 'uLightAng', S.lightAng);
   setU(F, 'uGrain', S.grain); setU(F, 'uGrainSize', Math.max(1, S.grainSize * (rw / 1600)));
-  setU(F, 'uGround', hex3(S.ground)); setU(F, 'uOutlineCol', hex3(S.outline)); setU(F, 'uRimCol', hex3(S.rimCol));
+  bindUnder(F, rw, rh); setU(F, 'uOutlineCol', hex3(S.outline)); setU(F, 'uRimCol', hex3(S.rimCol));
   setU(F, 'uFlat', S.flat3d); setU(F, 'uLight', S.lightAmt); setU(F, 'uBloom', S.bloom); setU(F, 'uSoftPx', S.softEdge * k);
   bindTex(F, 6, 'uDome', T.dome.tex); bindTex(F, 5, 'uSm', T.smear.tex); setI(F, 'uSmearOn', S.points.some((q) => q.type === 'smear') ? 1 : 0); setU(F, 'uFringe', hex3(S.fringe));
   const exact = S.source === 'balls' && !S.points.length; setI(F, 'uExact', exact ? 1 : 0);
@@ -1846,7 +1865,7 @@ const addBall = () => { if (S.balls.length >= 128) return; S.balls.push({ x: W /
 const holeBall = () => { const b = S.balls[S.sel]; if (!b) return; b.hole = !b.hole; touched(); saveBalls(); refresh(); };
 const delBall = () => { if (S.sel < 0) return; S.balls.splice(S.sel, 1); S.sel = -1; touched(); saveBalls(); refresh(); };
 const resetP = () => { S.balls = P_BALLS.map((b) => ({ ...b })); S.blend = 42; S.sel = -1; touched(); saveBalls(); refresh(); };
-const clearBalls = () => { S.balls = []; S.sel = -1; touched(); saveBalls(); refresh(); };
+const clearBalls = () => { S.balls = []; S.under = []; S.sel = -1; touched(); saveBalls(); refresh(); };
 const randomBalls = () => { const n = 5 + Math.floor(Math.random() * 4); S.balls = Array.from({ length: n }, () => ({ x: 450 + Math.random() * 700, y: 220 + Math.random() * 460, r: 40 + Math.random() * 110 })); S.sel = -1; touched(); saveBalls(); refresh(); };
 const dataBox = h('textarea', { class: 'text-input', rows: 3, placeholder: 'Composition data', style: 'font-family:ui-monospace,monospace;font-size:11px' });
 const toFree = () => { S.balls = effBalls().filter((b) => !b.k || b.k > 0.5 || true).map((b) => ({ x: b.x, y: b.y, r: b.r, hole: !!b.hole })); S.pattern = false; S.sel = -1; S.blend = Math.max(S.patBlend, 4); touched(); saveBalls(); refresh(); };
@@ -2126,7 +2145,7 @@ const heatBox = h('div', {}, moveChips, trailSlider,
 refreshers.push(() => { const mono = S.mat === 0 && S.look === 'mono'; monoBox.hidden = !mono; heatBox.hidden = !heatActive(); moveChips.hidden = S.mat !== 17; trailSlider.hidden = ['float', 'beat', 'stretch'].includes(S.mat === 17 ? S.heatMove : S.monoHeat); canvas.style.touchAction = heatActive() ? 'none' : ''; });
 const paintBox = h('div', {},
   chips('Draw on grid', [{ value: false, label: 'Off' }, { value: true, label: 'On' }], (v) => S.paint === v, (v) => {
-    S.paint = v; if (v) { S.pattern = false; S.balls = []; S.sel = -1; S.blend = 4; S.drift = 0; S.spread = 1; S.cursor = 0; } dirty = true; refresh(); }),
+    S.paint = v; if (v) { S.pattern = false; S.balls = []; S.under = []; S.sel = -1; S.blend = 4; S.drift = 0; S.spread = 1; S.cursor = 0; } dirty = true; refresh(); }),
   chips('Mirror', [{ value: 1, label: 'None' }, { value: 4, label: '4 ways' }, { value: 8, label: '8 ways' }], (v) => S.paintMirror === v, (v) => set('paintMirror', v)),
   slider('Dot', 'paintDot', 0.4, 1.2, 0.05, fmt(2)), slider('Grid', 'paintCell', 30, 120, 2, fmt(0, 'px')));
 const allSize = slider('All dots size', 'dotScale', 0.3, 3, 0.05, fmt(2));
@@ -2261,11 +2280,11 @@ showTopics();
 // ---------- saved looks: a full snapshot, applied whole or one topic at a time ----------
 const words = (w) => w.split(' ');
 const PARTS = {
-  Source: words('dotScale source sample text family face weight size track lineH align textCase wide slant textRot textX textY fit imgData imgStep imgDot imgContrast imgInvert imgMelt pattern patType globeShape globeStep patScale patDot patFall patRot patSpin patBlend patX patY patCount patRings patRingsR patCols patRows patStagger patN patTilt balls blend newR'),
+  Source: words('dotScale source sample text family face weight size track lineH align textCase wide slant textRot textX textY fit imgData imgStep imgDot imgContrast imgInvert imgMelt pattern patType globeShape globeStep patScale patDot patFall patRot patSpin patBlend patX patY patCount patRings patRingsR patCols patRows patStagger patN patTilt balls under blend newR'),
   Deform: words('points fringe showHandles'),
   Motion: words('heatTrail monoHeat heatMove heatSize heatPull stretchTwist spread drift speed cursor mFloat mPulse mOrbit mMagnet beat beatRate beatTravel'),
   Shape: words('gooBlur thr softEdge detail rough depth depthAuto depthFrac soft round'),
-  Color: words('heatRamp style mat env tint look ground ink base outline palette ramp rampMode harmony hueShift chroma dirAmt dirAng whiteAmt bright contrast gain shift repeat bands warpAmt warpScale warpSpeed octaves'),
+  Color: words('heatRamp style mat env tint look ground ink base outline underColor palette ramp rampMode harmony hueShift chroma dirAmt dirAng whiteAmt bright contrast gain shift repeat bands warpAmt warpScale warpSpeed octaves'),
   Light: words('flat3d lightAmt gloss shin rim rimPow rimCol shade relief lightAng bloom bloomSize shadow shadowDist'),
   Finish: words('outlineOn outlineW grain grainSize grainLive'),
 };
@@ -2295,6 +2314,7 @@ function applySettings(set_, part) {
     S[k] = copy(v);
   }
   if (set_.balls !== undefined && want.includes('balls')) S.dotScale = 1;
+  if (set_.balls !== undefined && set_.under === undefined && want.includes('under')) S.under = [];   // the still layer belongs to its composition
   if (set_.balls !== undefined && set_.patType !== undefined && set_.globeShape === undefined && want.includes('globeShape')) S.globeShape = 'eye';   // looks saved before there was a shape
   if (want.includes('points')) { S.points = (Array.isArray(S.points) ? S.points : []).slice(0, 8).map((q) => ({ x: 800, y: 450, r: 260, type: 'melt', amt: 0.5, motion: 'still', speed: 1, seed: 1, ...q })); S.ptSel = S.points.length - 1; }
   if (want.includes('family') && set_.family && LIB.has(set_.family)) pickFace(set_.family, LIB.get(set_.family).faces[set_.face] ? set_.face : 0);
