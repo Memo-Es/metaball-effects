@@ -1137,7 +1137,7 @@ void main(){
       }
       float v = acc / 64.0;
       vec3 pulled = mix(uGround, texture(uRamp, vec2(v, 0.5)).rgb, smoothstep(0.0, 0.14, v));
-      col = mix(col, pulled, smoothstep(0.0, size.x * 0.006, moved));
+      col = mix(col, pulled, smoothstep(size.x * 0.003, size.x * 0.016, moved));
     }
   } else if (len > 0.5) {
     vec2 u = uD / len, at = p - uC;
