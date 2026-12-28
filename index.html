@@ -202,6 +202,7 @@ const S = {
   source: 'text', fit: 0.7, text: 'Fluid', font: 'Archivo Black', family: 'Archivo Black', face: 0, weight: 900, track: 0, lineH: 1, align: 'center', textCase: 'none', wide: 1, slant: 0, textRot: 0, textX: 0, textY: 0, size: 430,
   spread: 1.0, drift: 45, speed: 0.5, cursor: 120,
   gooBlur: 10, thr: 0.45, detail: 'Fine', rough: 0,
+  globeStep: 0.31,
   stretchTwist: 2,
   depth: 80, soft: 20, round: 0.6,
   palette: 'blueRed', ground: '#ffffff', outline: '#2f6fe0', outlineOn: false, outlineW: 5,
@@ -1352,9 +1353,13 @@ function finalUniforms(F, rw, rh) {
 }
 
 const ballBuf = new Float32Array(128 * 3), ballE = new Float32Array(128 * 2);
-const GLOBE_STEP = 0.215, GLOBE = [];   // grid points around the focal point, nearest first
-for (let i = -10; i <= 10; i++) for (let j = -10; j <= 10; j++) { const rho = Math.hypot(i, j) * GLOBE_STEP; if (rho <= 2.2) GLOBE.push([i * GLOBE_STEP, j * GLOBE_STEP, rho]); }
-GLOBE.sort((a, b) => a[2] - b[2]);
+let globeAt = 0, GLOBE = [];   // grid points around the focal point, nearest first; spacing sets how many dots there are
+function globeGrid(step) {
+  if (step === globeAt) return GLOBE;
+  globeAt = step; GLOBE = [];
+  for (let i = -13; i <= 13; i++) for (let j = -13; j <= 13; j++) { const rho = Math.hypot(i, j) * step; if (rho <= 2.2) GLOBE.push([i * step, j * step, rho]); }
+  return GLOBE.sort((a, b) => a[2] - b[2]);
+}
 const EYE_REST = { x: 0.2, y: 0.36 }, eye = { ...EYE_REST };
 const globeOn = () => S.source === 'balls' && S.pattern && S.patType === 'globe';
 function lookAt() {   // ease the focal point toward the pointer, like an eye
@@ -1388,12 +1393,13 @@ function patBalls(tt) {
   } else if (S.patType === 'globe') {   // a square grid wrapped on a globe, biggest at the focal point, which follows the pointer
     const fz = Math.sqrt(Math.max(0.05, 1 - eye.x * eye.x - eye.y * eye.y)), F = [eye.x, eye.y, fz], el = Math.hypot(F[2], F[0]), e1 = [F[2] / el, 0, -F[0] / el];
     const e2 = [F[1] * e1[2] - F[2] * e1[1], F[2] * e1[0] - F[0] * e1[2], F[0] * e1[1] - F[1] * e1[0]], c = Math.cos(rot + 0.698), sn = Math.sin(rot + 0.698);
-    for (const [a, b, rho] of GLOBE) {
+    const step = Math.max(0.18, S.globeStep);
+    for (const [a, b, rho] of globeGrid(step)) {
       if (out.length >= 128) break;
       const s1 = rho ? Math.sin(rho) / rho : 1, u = (a * c - b * sn) * s1, v = (a * sn + b * c) * s1, cr0 = Math.cos(rho);
       const d = [0, 1, 2].map((i) => F[i] * cr0 + e1[i] * u + e2[i] * v), z = d[2];
       if (z < 0.12) continue;
-      const px = cx + R * d[0], py = cy - R * d[1], size = R * GLOBE_STEP * (0.07 + 0.56 * Math.exp(-((rho / 0.78) ** 2))) * (0.6 + 0.4 * z) * (S.patDot / 0.82);
+      const px = cx + R * d[0], py = cy - R * d[1], size = R * step * (0.07 + 0.56 * Math.exp(-((rho / 0.78) ** 2))) * (0.6 + 0.4 * z) * (S.patDot / 0.82);
       out.push({ x: px, y: py, r: Math.max(2, size), k: Math.max(0.22, z), rot: Math.atan2(py - cy, px - cx) });
     }
   } else {   // sphere: dots on a globe, squashed along the radius toward the edge
@@ -1798,6 +1804,7 @@ const patBox = h('div', {},
     chips('Layout', [{ value: false, label: 'Square' }, { value: true, label: 'Staggered' }], (v) => S.patStagger === v, (v) => set('patStagger', v))), () => S.patType === 'grid'),
   showIf(slider('Dots', 'patN', 12, 128, 1, fmt(0)), () => S.patType === 'spiral'),
   slider('Dot size', 'patDot', 0.15, 1.1, 0.01, fmt(2)),
+  showIf(slider('Spacing', 'globeStep', 0.18, 0.5, 0.005, fmt(3)), () => S.patType === 'globe'),
   showIf(slider('Size falloff', 'patFall', -1, 1, 0.01, fmt(2)), () => S.patType !== 'globe'),
   showIf(slider('Tilt', 'patTilt', -60, 60, 1, fmt(0, '°')), () => S.patType === 'sphere'),
   slider('Rotate', 'patRot', -180, 180, 1, fmt(0, '°')),
@@ -2184,7 +2191,7 @@ showTopics();
 // ---------- saved looks: a full snapshot, applied whole or one topic at a time ----------
 const words = (w) => w.split(' ');
 const PARTS = {
-  Source: words('dotScale source sample text family face weight size track lineH align textCase wide slant textRot textX textY fit pattern patType patScale patDot patFall patRot patSpin patBlend patX patY patCount patRings patRingsR patCols patRows patStagger patN patTilt balls blend newR'),
+  Source: words('dotScale source sample text family face weight size track lineH align textCase wide slant textRot textX textY fit pattern patType globeStep patScale patDot patFall patRot patSpin patBlend patX patY patCount patRings patRingsR patCols patRows patStagger patN patTilt balls blend newR'),
   Deform: words('points fringe showHandles'),
   Motion: words('heatTrail monoHeat heatMove heatSize heatPull stretchTwist spread drift speed cursor mFloat mPulse mOrbit mMagnet beat beatRate beatTravel'),
   Shape: words('gooBlur thr softEdge detail rough depth depthAuto depthFrac soft round'),
