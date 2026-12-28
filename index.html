@@ -1098,15 +1098,38 @@ void main(){   // four samples a pixel keep the thin bands and dragged edges cle
 // ---------- stretch: ink pulled out of one spot, coloured by how much of its path was ink ----------
 // accumulation of samples along a drag vector, after GPU Gems 3 chapter 27
 const STRETCH = program(HEAD + `
-uniform sampler2D uSd, uRamp; uniform vec2 uRes, uC, uD, uR; uniform vec3 uGround, uInk; out vec4 o;
+uniform sampler2D uSd, uRamp, uM; uniform vec2 uRes, uC, uD, uR; uniform vec3 uGround, uInk;
+uniform vec4 uP0[8], uP[8]; uniform int uTy[8]; uniform int uN; uniform float uTime; out vec4 o;
 ${SAMPLING}
+vec2 warp(vec2 q, float s){   // the deform points, a fraction s of the way into the beat
+  for (int i = 0; i < 8; i++) {
+    if (i >= uN) break;
+    vec4 P = mix(uP0[i], uP[i], s); vec2 c = P.xy, d = q - c; float R = P.z, a = P.w, rr = length(d) / R;
+    if (rr >= 1.0) continue;
+    float w = 1.0 - rr * rr; w *= w;
+    if (uTy[i] == 2) q = c + d * (1.0 + a * 2.2 * w);
+    else if (uTy[i] == 3) q = c + d * (1.0 - a * 0.75 * w);
+    else if (uTy[i] == 4) { float t = a * 3.6 * w, sn = sin(t), k = cos(t); q = c + mat2(k, sn, -sn, k) * d; }
+    else if (uTy[i] == 5) q = c + d * (1.0 + a * 0.3 * sin(rr * 17.0 - uTime * 6.0) * w);
+  }
+  return q;
+}
 float ink(float d, float soft){ return smoothstep(0.0, 1.0, clamp(0.5 - d / (2.0 * soft), 0.0, 1.0)); }
 void main(){
   vec2 size = vec2(textureSize(uSd, 0)), p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uRes * size;
   float d0 = bicubic(uSd, p / size).r, aa = fwidth(d0) * 0.7 + 1e-4;
   vec3 col = mix(uGround, uInk, ink(d0, aa));
   float len = length(uD);
-  if (len > 0.5) {
+  if (uN > 0) {
+    float moved = length(warp(p, 1.0) - warp(p, 0.0));
+    if (moved > 0.05) {
+      float acc = 0.0;
+      for (int i = 0; i < 64; i++) acc += texture(uM, warp(p, float(i) / 63.0) / size).r;
+      float v = acc / 64.0;
+      vec3 pulled = mix(uGround, texture(uRamp, vec2(v, 0.5)).rgb, smoothstep(0.0, 0.14, v));
+      col = mix(col, pulled, smoothstep(0.0, size.x * 0.006, moved));
+    }
+  } else if (len > 0.5) {
     vec2 u = uD / len, at = p - uC;
     float al = dot(at, u) / uR.x, ac = dot(at, vec2(-u.y, u.x)) / uR.y, w = exp(-al * al - ac * ac), moved = len * w;
     if (moved > 0.05) {
@@ -1146,6 +1169,7 @@ function stretchRamp() {   // the six heat colours, then the ink, eased in OKLab
 let stretchAim = null;
 function renderStretch() {   // the pull sits low on the right and beats with the heart; under the pointer it follows it
   stretchRamp();
+  const beating = S.points.filter((q) => q.motion === 'pulse' && ['attract', 'bulge', 'twirl', 'ripple'].includes(q.type));
   const [x0, y0, x1, y1] = shapeBox(), h = (y1 - y0) * SH;
   const lead = S.points.find((q) => q.motion === 'pulse'), v = t * S.speed * (lead ? lead.speed : 1);
   const beat = Math.min(Math.pow(Math.max(Math.sin(v * 7), 0), 6) + 0.6 * Math.pow(Math.max(Math.sin(v * 7 - 1.1), 0), 6), 1);
@@ -1161,7 +1185,13 @@ function renderStretch() {   // the pull sits low on the right and beats with th
   amp *= S.heatPull / 1.4;
   const c = [at[0] + (pointer ? 0 : dx * 0.55), at[1] + (pointer ? 0 : dy * 0.55)];
   pass(STRETCH, null, () => {
-    bindTex(STRETCH, 0, 'uSd', T.sd.tex); bindTex(STRETCH, 1, 'uRamp', rampTex);
+    bindTex(STRETCH, 0, 'uSd', T.sd.tex); bindTex(STRETCH, 1, 'uRamp', rampTex); bindTex(STRETCH, 2, 'uM', rawTex);
+    const k = SW / W, list = beating.length ? S.points.filter((q) => ['attract', 'bulge', 'twirl', 'ripple'].includes(q.type)).slice(0, 8) : [];
+    if (list.length) {
+      const rest = new Float32Array(32);   // the same points between beats
+      list.forEach((q, i) => { const a = ptState(q), p = q.motion === 'pulse'; rest.set([a.x * k, a.y * k, (p ? q.r * 0.82 : a.r) * k, p ? q.amt * 0.6 : a.amt], i * 4); });
+      ptUpload(STRETCH, list.map(ptState), k); gl.uniform4fv(uni(STRETCH, 'uP0[0]'), rest); gl.uniform1iv(uni(STRETCH, 'uTy[0]'), ptTy); setU(STRETCH, 'uTime', t * S.speed * 2);
+    } else setI(STRETCH, 'uN', 0);
     setU(STRETCH, 'uRes', [canvas.width, canvas.height]); setU(STRETCH, 'uC', c); setU(STRETCH, 'uD', [dx * amp, dy * amp]);
     setU(STRETCH, 'uR', [0.2 * h * S.heatSize / 1.5, 0.167 * h * S.heatSize / 1.5]);
     setU(STRETCH, 'uGround', hex3(S.ground)); setU(STRETCH, 'uInk', hex3(S.ink));
@@ -1470,7 +1500,9 @@ function ptUpload(pr, list, k) {
   ptBuf.fill(0); list.forEach((q, i) => { ptBuf.set([q.x * k, q.y * k, q.r * k, q.amt], i * 4); ptTy[i] = PT_TYPES[q.type]; });
   gl.uniform4fv(uni(pr, 'uP[0]'), ptBuf); setI(pr, 'uN', list.length);
 }
+let rawTex = null;
 function deform(k, input, goo) {
+  rawTex = input;
   const pts = S.points.map(ptState); let src = input;
   const warp = pts.filter((q) => q.type === 'attract' || q.type === 'bulge' || q.type === 'twirl' || q.type === 'ripple');
   if (warp.length) {
