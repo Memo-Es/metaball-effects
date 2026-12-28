@@ -202,7 +202,7 @@ const S = {
   source: 'text', fit: 0.7, text: 'Fluid', font: 'Archivo Black', family: 'Archivo Black', face: 0, weight: 900, track: 0, lineH: 1, align: 'center', textCase: 'none', wide: 1, slant: 0, textRot: 0, textX: 0, textY: 0, size: 430,
   spread: 1.0, drift: 45, speed: 0.5, cursor: 120,
   gooBlur: 10, thr: 0.45, detail: 'Fine', rough: 0,
-  globeStep: 0.31, globeShape: 'eye', under: [], underColor: '#ad3070', hoverMelt: false, hoverSize: 190, imgData: '', imgStep: 24, imgDot: 1, imgContrast: 1.2, imgInvert: false, imgMelt: 0,
+  globeStep: 0.31, globeShape: 'eye', under: [], underColor: '#ad3070', hoverMelt: false, hoverSize: 190, pin: null, restBlend: 0, meltPull: 0, meltSpill: 0, meltBlur: 0, gridSize: 1, imgData: '', imgStep: 24, imgDot: 1, imgContrast: 1.2, imgInvert: false, imgMelt: 0,
   stretchTwist: 2,
   depth: 80, soft: 20, round: 0.6,
   palette: 'blueRed', ground: '#ffffff', outline: '#2f6fe0', outlineOn: false, outlineW: 5,
@@ -464,7 +464,7 @@ const FINAL_SRC = `
 uniform sampler2D uM, uSd, uF, uLut, uG, uDome;
 uniform vec4 uBox;
 uniform int uExact, uNB; uniform vec3 uBalls[128]; uniform vec2 uE[128]; uniform float uK; uniform vec4 uHov;
-uniform float uFlat, uLight, uBloom, uSoftPx, uDirAmt, uDirAng, uContrast;
+uniform float uFlat, uLight, uBloom, uSoftPx, uDirAmt, uDirAng, uContrast, uHovBlur;
 uniform vec3 uRimCol;
 uniform float uShadow; uniform vec2 uShadowOff;
 uniform vec2 uRes; uniform float uAspect, uTime; uniform int uFrame;
@@ -596,7 +596,9 @@ void main(){
   float sdRaw = bicubic(uSd, uv).r;
   float inPx = uExact == 1 ? -ballsD(uv * simSz) : -sdRaw;
   float aaPx = fwidth(inPx) * 0.75 + 1e-4;
-  float alpha = uSoftPx > 0.5 ? smoothstep(-aaPx, uSoftPx, inPx) : uExact == 1 ? smoothstep(-aaPx, aaPx, inPx) : smoothstep(uThr - aa, uThr + aa, m);
+  vec2 hd = uv * simSz - uHov.xy;
+  float blurPx = uHovBlur * exp(-dot(hd, hd) / max(uHov.z * uHov.z * 2.6, 1.0));
+  float alpha = blurPx > 0.3 && uExact == 1 ? smoothstep(-aaPx - blurPx, aaPx + blurPx + uSoftPx, inPx) : uSoftPx > 0.5 ? smoothstep(-aaPx, uSoftPx, inPx) : uExact == 1 ? smoothstep(-aaPx, aaPx, inPx) : smoothstep(uThr - aa, uThr + aa, m);
   vec2 sm = vec2(0.0);
   if (uSmearOn == 1) sm = bicubic(uSm, uv).rg;
   float ring = uOutlineOn == 1 ? alpha * (1.0 - smoothstep(uOutlinePx - aaPx, uOutlinePx + aaPx, inPx)) : 0.0;
@@ -1409,7 +1411,7 @@ function finalUniforms(F, rw, rh) {
   setU(F, 'uRelief', S.relief); setU(F, 'uShade', S.shade); setU(F, 'uLightAng', S.lightAng);
   setU(F, 'uGrain', S.grain); setU(F, 'uGrainSize', Math.max(1, S.grainSize * (rw / 1600)));
   bindUnder(F, rw, rh); setU(F, 'uOutlineCol', hex3(S.outline)); setU(F, 'uRimCol', hex3(S.rimCol));
-  setU(F, 'uFlat', S.flat3d); setU(F, 'uLight', S.lightAmt); setU(F, 'uBloom', S.bloom); setU(F, 'uSoftPx', S.softEdge * k);
+  setU(F, 'uFlat', S.flat3d); setU(F, 'uLight', S.lightAmt); setU(F, 'uBloom', S.bloom); setU(F, 'uSoftPx', S.softEdge * k); setU(F, 'uHovBlur', S.hoverMelt ? S.meltBlur * melt.a * k : 0);
   bindTex(F, 6, 'uDome', T.dome.tex); bindTex(F, 5, 'uSm', T.smear.tex); setI(F, 'uSmearOn', S.points.some((q) => q.type === 'smear') ? 1 : 0); setU(F, 'uFringe', hex3(S.fringe));
   const exact = S.source === 'balls' && !S.points.length; setI(F, 'uExact', exact ? 1 : 0);
   if (exact) { gl.uniform3fv(uni(F, 'uBalls[0]'), ballBuf); gl.uniform2fv(uni(F, 'uE[0]'), ballE); setI(F, 'uNB', effCount); meltUniforms(F, k); }
@@ -1421,11 +1423,20 @@ function finalUniforms(F, rw, rh) {
 
 // melt on hover: the dots rest apart and only the ones near the pointer flow together
 const melt = { x: 0, y: 0, a: 0 };
+let placing = false;
 function meltUniforms(pr, k) {
   const on = S.hoverMelt;
-  setU(pr, 'uK', on ? 0 : curBlend() * k); setU(pr, 'uHov', [melt.x * k, melt.y * k, S.hoverSize * k, on ? curBlend() * melt.a * k : 0]);
+  setU(pr, 'uK', (on ? S.restBlend : curBlend()) * k); setU(pr, 'uHov', [melt.x * k, melt.y * k, S.hoverSize * k, on ? Math.max(0, curBlend() - S.restBlend) * melt.a * k : 0]);
+}
+function meltAt(x, y) {   // the same melt strength for the vector outline
+  if (!S.hoverMelt) return curBlend();
+  return S.restBlend + Math.max(0, curBlend() - S.restBlend) * melt.a * Math.exp(-((x - melt.x) ** 2 + (y - melt.y) ** 2) / (S.hoverSize * S.hoverSize));
 }
 function easeMelt() {
+  if (S.hoverMelt && S.pin) {   // a placed point stays put
+    if (melt.a !== 1 || melt.x !== S.pin.x || melt.y !== S.pin.y) { melt.x = S.pin.x; melt.y = S.pin.y; melt.a = 1; dirty = true; }
+    return;
+  }
   const to = S.hoverMelt && pointer ? 1 : 0;
   if (to && melt.a < 0.02) { melt.x = pointer.x; melt.y = pointer.y; }
   if (pointer && Math.hypot(pointer.x - melt.x, pointer.y - melt.y) > 0.5) { melt.x += (pointer.x - melt.x) * 0.18; melt.y += (pointer.y - melt.y) * 0.18; dirty = true; }
@@ -1524,6 +1535,11 @@ function effBalls() {
     if (S.mOrbit) { const a = tt * 0.35, dx = x - mx, dy = y - my; x = mx + dx * Math.cos(a) - dy * Math.sin(a); y = my + dx * Math.sin(a) + dy * Math.cos(a); }
     if (S.mFloat) { const [a1, b1] = wob(i, 1.3, 0.7); x += S.drift * a1; y += S.drift * 0.8 * b1; }
     if (S.mPulse) r *= 1 + 0.14 * Math.sin(tt * 2 + i * 1.9);
+    if (S.hoverMelt && melt.a > 0 && S.meltPull) {   // drawn to a spot just past the point, so the mass can leave the grid
+      const w = Math.max(0, 1 - Math.hypot(x - melt.x, y - melt.y) / (S.hoverSize * 1.7)) * melt.a, ox = melt.x - mx, oy = melt.y - my, ol = Math.hypot(ox, oy) || 1;
+      const tx = melt.x + (ox / ol) * S.meltSpill, ty = melt.y + (oy / ol) * S.meltSpill, f = S.meltPull * w;
+      x += (tx - x) * f; y += (ty - y) * f; r *= 1 + f;
+    }
     if (S.mMagnet && pointer) { const vx = pointer.x - x, vy = pointer.y - y, d = Math.hypot(vx, vy) || 1, f = Math.max(0, 1 - d / 450) * 0.4; x += vx * f; y += vy * f; }
     out.push({ x, y, r, hole, k, rot });
   }
@@ -1634,7 +1650,7 @@ function simplify(pts, eps) {
 }
 function outlineSVG() {
   const g = 3, nx = Math.ceil(W / g) + 1, ny = Math.ceil(H / g) + 1, eb = effBalls(), F = new Float32Array(nx * ny);
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) F[j * nx + i] = sdJS(i * g, j * g, eb, curBlend());
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) F[j * nx + i] = sdJS(i * g, j * g, eb, meltAt(i * g, j * g));
   const pts = new Map(), adj = new Map();
   const H_ = (i, j) => { const k = 'h' + i + ',' + j; if (!pts.has(k)) { const a = F[j * nx + i], b = F[j * nx + i + 1]; pts.set(k, [(i + a / (a - b)) * g, j * g]); } return k; };
   const V_ = (i, j) => { const k = 'v' + i + ',' + j; if (!pts.has(k)) { const a = F[j * nx + i], b = F[(j + 1) * nx + i]; pts.set(k, [i * g, (j + a / (a - b)) * g]); } return k; };
@@ -1724,6 +1740,11 @@ const h = (tag, attrs = {}, ...kids) => {
 const refreshers = []; const refresh = () => refreshers.forEach((r) => r());
 const showIf = (el, fn) => { refreshers.push(() => { el.hidden = !fn(); }); return el; };
 function set(key, value, opts = {}) {
+  if (key === 'gridSize') {
+    const f = value / S.gridSize;
+    for (const b of [...S.balls, ...S.under]) { b.x = W / 2 + (b.x - W / 2) * f; b.y = H / 2 + (b.y - H / 2) * f; b.r *= f; }
+    saveBalls();
+  }
   if (key === 'dotScale') { for (const b of S.balls) b.r *= value / S.dotScale; saveBalls(); }
   S[key] = value; dirty = true;
   if (opts.layout) layoutDirty = true;
@@ -1825,6 +1846,10 @@ function paintAt(p) {
   }
   S.sel = -1;
 }
+ov.addEventListener('pointerdown', (e) => {   // placing the melt point comes before adding or dragging a ball
+  if (!placing) return;
+  const p = fpt(e); S.pin = { x: Math.round(p.x), y: Math.round(p.y) }; placing = false; dirty = true; refresh(); e.stopImmediatePropagation();
+}, true);
 ov.addEventListener('pointerdown', (e) => {
   const hh = e.target.dataset && e.target.dataset.h;
   if (hh) { ov.setPointerCapture(e.pointerId); S.ptSel = +e.target.dataset.i; drag = { type: hh }; e.preventDefault(); refresh(); return; }
@@ -1911,6 +1936,13 @@ const composeBox = h('div', {},
   slider('Blend', 'blend', 0, 160, 1, fmt(0, 'px'), { }),
   chips('Melt', [{ value: false, label: 'Everywhere' }, { value: true, label: 'On hover' }], (v) => S.hoverMelt === v, (v) => set('hoverMelt', v)),
   showIf(slider('Hover reach', 'hoverSize', 60, 500, 5, fmt(0, 'px'), { }), () => S.hoverMelt),
+  showIf(chips('Point', [{ value: 'follow', label: 'Follow pointer' }, { value: 'place', label: 'Place point' }], (v) => (v === 'place') === (placing || !!S.pin), (v) => {
+    placing = v === 'place'; if (!placing) S.pin = null; dirty = true; refresh(); }), () => S.hoverMelt),
+  showIf(slider('Rest melt', 'restBlend', 0, 40, 1, fmt(0, 'px'), { }), () => S.hoverMelt),
+  showIf(slider('Pull', 'meltPull', 0, 0.8, 0.01, fmt(2), { }), () => S.hoverMelt),
+  showIf(slider('Spill', 'meltSpill', 0, 300, 5, fmt(0, 'px'), { }), () => S.hoverMelt),
+  showIf(slider('Blur', 'meltBlur', 0, 60, 1, fmt(0, 'px'), { }), () => S.hoverMelt),
+  showIf(slider('Grid size', 'gridSize', 0.4, 1.2, 0.01, fmt(2), { }), () => S.under.length > 0),
   slider('New ball size', 'newR', 20, 200, 1, fmt(0, 'px')),
   chips('Handles', [{ value: true, label: 'Show' }, { value: false, label: 'Hide' }], (v) => S.showHandles === v, (v) => set('showHandles', v)),
   h('div', { class: 'field' }, h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: addBall }, 'Add'), h('button', { class: 'btn', onclick: holeBall }, 'Hole'), h('button', { class: 'btn', onclick: delBall }, 'Delete'), h('button', { class: 'btn', onclick: randomBalls }, 'Random')), h('div', { class: 'btn-row', style: 'margin-top:8px' }, h('button', { class: 'btn', onclick: resetP }, 'Reset to P'), h('button', { class: 'btn', onclick: clearBalls }, 'Clear'))),
@@ -2295,7 +2327,7 @@ showTopics();
 // ---------- saved looks: a full snapshot, applied whole or one topic at a time ----------
 const words = (w) => w.split(' ');
 const PARTS = {
-  Source: words('dotScale source sample text family face weight size track lineH align textCase wide slant textRot textX textY fit imgData imgStep imgDot imgContrast imgInvert imgMelt pattern patType globeShape globeStep patScale patDot patFall patRot patSpin patBlend patX patY patCount patRings patRingsR patCols patRows patStagger patN patTilt balls under blend hoverMelt hoverSize newR'),
+  Source: words('dotScale source sample text family face weight size track lineH align textCase wide slant textRot textX textY fit imgData imgStep imgDot imgContrast imgInvert imgMelt pattern patType globeShape globeStep patScale patDot patFall patRot patSpin patBlend patX patY patCount patRings patRingsR patCols patRows patStagger patN patTilt balls under blend hoverMelt hoverSize pin restBlend meltPull meltSpill meltBlur gridSize newR'),
   Deform: words('points fringe showHandles'),
   Motion: words('heatTrail monoHeat heatMove heatSize heatPull stretchTwist spread drift speed cursor mFloat mPulse mOrbit mMagnet beat beatRate beatTravel'),
   Shape: words('gooBlur thr softEdge detail rough depth depthAuto depthFrac soft round'),
@@ -2331,6 +2363,7 @@ function applySettings(set_, part) {
   if (set_.balls !== undefined && want.includes('balls')) S.dotScale = 1;
   if (set_.balls !== undefined && set_.under === undefined && want.includes('under')) S.under = [];   // the still layer belongs to its composition
   if (set_.balls !== undefined && set_.hoverMelt === undefined && want.includes('hoverMelt')) S.hoverMelt = false;   // older looks melt everywhere
+  if (set_.balls !== undefined) for (const [key, off] of [['pin', null], ['restBlend', 0], ['meltPull', 0], ['meltSpill', 0], ['meltBlur', 0], ['gridSize', 1]]) if (set_[key] === undefined && want.includes(key)) S[key] = off;
   if (set_.balls !== undefined && set_.patType !== undefined && set_.globeShape === undefined && want.includes('globeShape')) S.globeShape = 'eye';   // looks saved before there was a shape
   if (want.includes('points')) { S.points = (Array.isArray(S.points) ? S.points : []).slice(0, 8).map((q) => ({ x: 800, y: 450, r: 260, type: 'melt', amt: 0.5, motion: 'still', speed: 1, seed: 1, ...q })); S.ptSel = S.points.length - 1; }
   if (want.includes('family') && set_.family && LIB.has(set_.family)) pickFace(set_.family, LIB.get(set_.family).faces[set_.face] ? set_.face : 0);
