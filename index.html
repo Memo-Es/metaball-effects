@@ -202,7 +202,7 @@ const S = {
   source: 'text', fit: 0.7, text: 'Fluid', font: 'Archivo Black', family: 'Archivo Black', face: 0, weight: 900, track: 0, lineH: 1, align: 'center', textCase: 'none', wide: 1, slant: 0, textRot: 0, textX: 0, textY: 0, size: 430,
   spread: 1.0, drift: 45, speed: 0.5, cursor: 120,
   gooBlur: 10, thr: 0.45, detail: 'Fine', rough: 0,
-  globeStep: 0.31, globeShape: 'eye',
+  globeStep: 0.31, globeShape: 'eye', imgData: '', imgStep: 24, imgDot: 1, imgContrast: 1.2, imgInvert: false, imgMelt: 0,
   stretchTwist: 2,
   depth: 80, soft: 20, round: 0.6,
   palette: 'blueRed', ground: '#ffffff', outline: '#2f6fe0', outlineOn: false, outlineW: 5,
@@ -1026,11 +1026,58 @@ function drawUnits() {
     rc.restore();
   }
 }
+// ---------- image to dots: a halftone, each dot's area follows how dark the picture is there ----------
+// the picture travels inside the settings as a small grey copy, so saved looks and reloads keep it
+let imgEl = null, imgSrc = null, imgGrid = null, imgKey = '', imgMid = [W / 2, H / 2];
+const sampleImage = () => {   // a lit ball, shown until a picture is uploaded
+  const c = document.createElement('canvas'); c.width = c.height = 160; const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, 160, 160);
+  const gr = g.createRadialGradient(102, 56, 4, 80, 80, 78); gr.addColorStop(0, '#f4f4f4'); gr.addColorStop(0.55, '#8a8a8a'); gr.addColorStop(1, '#111');
+  g.fillStyle = gr; g.beginPath(); g.arc(80, 80, 74, 0, Math.PI * 2); g.fill(); return c.toDataURL('image/jpeg', 0.85);
+};
+async function loadImage(file) {
+  try {
+    const bmp = await createImageBitmap(file), m = Math.min(1, 160 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(bmp.width * m)); c.height = Math.max(1, Math.round(bmp.height * m));
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.filter = 'grayscale(1)'; g.imageSmoothingQuality = 'high'; g.drawImage(bmp, 0, 0, c.width, c.height);
+    S.imgData = c.toDataURL('image/jpeg', 0.85); setSource('image');
+  } catch (e) {}
+}
+function halftone() {
+  const src = S.imgData || (S.imgData = sampleImage());
+  if (src !== imgSrc) { imgSrc = src; const im = new Image(); im.onload = () => { imgEl = im; imgKey = ''; dirty = true; }; im.src = src; }
+  if (!imgEl) return null;
+  const sc = Math.min((W * S.fit) / imgEl.width, (H * S.fit) / imgEl.height), w = imgEl.width * sc, hh = imgEl.height * sc, step = Math.max(8, S.imgStep);
+  const cols = Math.max(1, Math.round(w / step)), rows = Math.max(1, Math.round(hh / step));
+  const key = [cols, rows, S.fit, S.imgContrast, S.imgInvert, src.length].join();
+  if (key !== imgKey) {
+    imgKey = key; const c = document.createElement('canvas'); c.width = cols; c.height = rows; const g = c.getContext('2d', { willReadFrequently: true });
+    g.imageSmoothingQuality = 'high'; g.drawImage(imgEl, 0, 0, cols, rows); const d = g.getImageData(0, 0, cols, rows).data, dots = [];
+    let sx = 0, sy = 0, sw = 0;
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      let v = d[(j * cols + i) * 4] / 255; if (S.imgInvert) v = 1 - v;
+      v = Math.max(0, Math.min(1, (v - 0.5) * S.imgContrast + 0.5)); const ink = 1 - v; if (ink < 0.03) continue;
+      const x = W / 2 - w / 2 + ((i + 0.5) / cols) * w, y = H / 2 - hh / 2 + ((j + 0.5) / rows) * hh;
+      dots.push({ x, y, a: Math.sqrt(ink) }); const p = ink ** 4; sx += x * p; sy += y * p; sw += p;
+    }
+    imgMid = sw ? [sx / sw, sy / sw] : [W / 2, H / 2];   // the pulse starts where the dots are heaviest
+    imgGrid = { dots, step: Math.min(w / cols, hh / rows), far: dots.reduce((m, q) => Math.max(m, Math.hypot(q.x - imgMid[0], q.y - imgMid[1])), 1) };
+  }
+  return imgGrid;
+}
+function drawImageDots() {
+  const g = halftone(); if (!g) return;
+  for (const q of g.dots) {
+    let r = q.a * g.step * 0.5 * S.imgDot;
+    if (S.beat) r *= 1 + 0.45 * beatAt((t * S.beatRate) / 60 - (Math.hypot(q.x - imgMid[0], q.y - imgMid[1]) / g.far) * S.beatTravel) * S.beat;
+    if (r < 0.6) continue; rc.beginPath(); rc.arc(q.x, q.y, r, 0, Math.PI * 2); rc.fill();
+  }
+}
 function raster() {
   const k = SW / W;
   rc.setTransform(1, 0, 0, 1, 0, 0); rc.fillStyle = '#000'; rc.fillRect(0, 0, SW, SH);
   rc.setTransform(k, 0, 0, k, 0, 0); rc.fillStyle = '#fff'; rc.strokeStyle = '#fff';
-  if (S.source === 'text') drawText(); else drawUnits();
+  if (S.source === 'text') drawText(); else if (S.source === 'image') drawImageDots(); else drawUnits();
   rc.setTransform(k, 0, 0, k, 0, 0);
   if (cr > 0.5) { rc.beginPath(); rc.arc(cx, cy, cr, 0, Math.PI * 2); rc.fill(); }
   for (const q of S.points) if (q.type === 'drop') { const d = ptState(q); rc.beginPath(); rc.arc(d.x, d.y, d.r * (0.1 + 0.3 * d.amt), 0, Math.PI * 2); rc.fill(); }
@@ -1253,7 +1300,7 @@ function heatSpots(k) {
 }
 function renderHeat() {
   if (monoHeat() && S.monoHeat === 'stretch') return renderStretch();
-  const k = SW / W, half = Math.min(Math.max(autoD, 4), SW * (S.mat === 0 && S.monoHeat === 'beat' ? 0.022 * S.heatSize : monoHeat() && S.points.some((q) => q.motion === 'pulse') ? 0.014 * S.heatSize : 0.012));   // on beat the color reaches into big dots
+  const k = SW / W, half = S.source === 'image' && imgGrid ? Math.max(2, imgGrid.step * k * 0.4 * S.heatSize) : Math.min(Math.max(autoD, 4), SW * (S.mat === 0 && S.monoHeat === 'beat' ? 0.022 * S.heatSize : monoHeat() && S.points.some((q) => q.motion === 'pulse') ? 0.014 * S.heatSize : 0.012));   // on beat the color reaches into big dots
   pass(COVER, T.h0, () => bindTex(COVER, 0, 'uSd', T.sd.tex));
   let from = T.h0, done = 0;
   [0.25, 0.55, 0.95, 1.5].forEach((m, i) => { const sigma = half * m, to = T['h' + (i + 1)]; blur(from.tex, to, Math.sqrt(sigma * sigma - done * done)); done = sigma; from = to; });
@@ -1264,7 +1311,8 @@ function renderHeat() {
     if (S.source === 'balls') {
       const b = S.pattern ? patBalls(t * S.speed) : S.balls; [mx, my] = beatOrigin(b);
       b.forEach((q) => { far = Math.max(far, Math.hypot(q.x - mx, q.y - my)); }); mx *= k; my *= k; far *= k;
-    } else { const box = shapeBox(); mx = (box[0] + box[2]) / 2 * SW; my = (box[1] + box[3]) / 2 * SH; far = Math.hypot((box[2] - box[0]) * SW, (box[3] - box[1]) * SH) / 2; }
+    } else if (S.source === 'image' && imgGrid) { mx = imgMid[0] * k; my = imgMid[1] * k; far = imgGrid.far * k; }
+    else { const box = shapeBox(); mx = (box[0] + box[2]) / 2 * SW; my = (box[1] + box[3]) / 2 * SH; far = Math.hypot((box[2] - box[0]) * SW, (box[3] - box[1]) * SH) / 2; }
     beat = [mx, my, (t * S.beatRate) / 60, far];
   }
   pass(HEAT, null, () => {
@@ -1283,7 +1331,7 @@ function render() {
   else {
     // 1. draw the source, then deform it and blur it into a soft mask, the goo
     if (S.source === 'balls') { renderBalls(k, T.balls); deform(k, T.balls.tex, 2); }   // balls already fuse, so hardly any blur
-    else { raster(); deform(k, srcTex, S.gooBlur); }
+    else { raster(); deform(k, srcTex, S.source === 'image' ? Math.max(0.6, S.imgMelt) : S.gooBlur); }
     // 2. jump flooding on the thresholded body, two seed sets at once
     pass(JFA_INIT, T.ja, () => { bindTex(JFA_INIT, 0, 'uM', T.mask.tex); setU(JFA_INIT, 'uThr', S.thr); });
     let a = T.ja, b = T.jb;
@@ -1702,7 +1750,7 @@ const rampCss = (r) => `linear-gradient(90deg, ${r.join(', ')})`;
 const fmt = (d, u = '') => (v) => v.toFixed(d) + u;
 
 function setSource(v) { S.source = v; if (v === 'svg' && !container) loadSVG(SAMPLES.Blobs, 'Blobs'); if (v === 'balls' && !S.balls.length) S.balls = P_BALLS.map((b) => ({ ...b })); S.sel = -1; dirty = true; refresh(); }
-async function loadFile(file) { if (!file) return; loadSVG(await file.text(), file.name.replace(/\.svg$/i, '')); setSource('svg'); }
+async function loadFile(file) { if (!file) return; if (file.type.startsWith('image/') && !/svg/.test(file.type)) return loadImage(file); loadSVG(await file.text(), file.name.replace(/\.svg$/i, '')); setSource('svg'); }
 
 // ---------- compose mode: handles over the preview ----------
 const ov = document.createElementNS(NS, 'svg');
@@ -1850,6 +1898,18 @@ const svgBox = h('div', {},
   h('div', { class: 'field' }, h('label', { class: 'upload' }, 'Upload or drop an .svg',
     h('input', { type: 'file', accept: '.svg,image/svg+xml', onchange: (e) => { loadFile(e.target.files[0]); e.target.value = ''; } })), note),
   slider('Fit', 'fit', 0.3, 1, 0.01, (v) => `${Math.round(v * 100)}% of frame`));
+const imageBox = h('div', {},
+  h('div', { class: 'field' }, h('label', { class: 'upload' }, 'Upload or drop an image',
+    h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', onchange: (e) => { loadFile(e.target.files[0]); e.target.value = ''; } }))),
+  slider('Spacing', 'imgStep', 10, 70, 1, fmt(0, 'px')),
+  slider('Dot size', 'imgDot', 0.3, 1.6, 0.01, fmt(2)),
+  slider('Contrast', 'imgContrast', 0.5, 3, 0.01, fmt(2)),
+  slider('Melt', 'imgMelt', 0, 16, 0.5, fmt(1, 'px')),
+  slider('Heartbeat', 'beat', 0, 1, 0.01, fmt(2)),
+  showIf(slider('Beats per minute', 'beatRate', 30, 140, 1, fmt(0)), () => S.beat > 0),
+  chips('Ink', [{ value: false, label: 'Dark areas' }, { value: true, label: 'Light areas' }], (v) => S.imgInvert === v, (v) => set('imgInvert', v)),
+  slider('Fit', 'fit', 0.3, 1, 0.01, (v) => `${Math.round(v * 100)}% of frame`));
+refreshers.push(() => { imageBox.hidden = S.source !== 'image'; });
 const selPt = () => S.points[S.ptSel];
 const ptChanged = () => { dirty = true; refresh(); };
 function addPoint() {
@@ -1885,7 +1945,7 @@ const meltBox = h('div', {},
     showIf(h('div', { class: 'field' }, h('div', { class: 'field-row' }, h('div', { class: 'field-name' }, 'Smear color')), (() => { const i = h('input', { type: 'color', value: S.fringe }); i.addEventListener('input', () => { S.fringe = i.value; dirty = true; }); return i; })()), () => selPt()?.type === 'smear'),
     chips('Handles', [{ value: true, label: 'Show' }, { value: false, label: 'Hide' }], (v) => S.showHandles === v, (v) => set('showHandles', v)),
     h('div', { class: 'hint' }, 'Drag a white dot to place a point. The second dot changes its reach. Up to 8 points.')), () => !!selPt()),
-  showIf(h('div', { class: 'field' }, h('button', { class: 'btn', onclick: toBalls }, 'Edit as balls')), () => S.source !== 'balls'));
+  showIf(h('div', { class: 'field' }, h('button', { class: 'btn', onclick: toBalls }, 'Edit as balls')), () => S.source === 'text' || S.source === 'svg'));
 // ---------- font library ----------
 const LIB = new Map();   // family -> { group, faces: [{ label, rank, css, range, load }] }
 for (const [name, range] of [['Archivo Black'], ['Bowlby One'], ['Rubik Mono One'], ['Unbounded', [200, 900]], ['Fraunces', [100, 900]], ['Inter', [100, 900]]])
@@ -2085,7 +2145,7 @@ refreshers.push(() => {
 });
 controls.append(
   section('Style', chips('', Object.keys(STYLES).map((k) => ({ value: k, label: k })), (v) => S.style === v, applyStyle)),
-  section('Source', chips('', [{ value: 'balls', label: 'Compose' }, { value: 'text', label: 'Text' }, { value: 'svg', label: 'SVG' }], (v) => S.source === v, setSource), composeBox, textBox, svgBox),
+  section('Source', chips('', [{ value: 'balls', label: 'Compose' }, { value: 'text', label: 'Text' }, { value: 'svg', label: 'SVG' }, { value: 'image', label: 'Image' }], (v) => S.source === v, setSource), composeBox, textBox, svgBox, imageBox),
   section('Deform', meltBox),
   section('Motion',
     monoBox, heatBox,
@@ -2201,7 +2261,7 @@ showTopics();
 // ---------- saved looks: a full snapshot, applied whole or one topic at a time ----------
 const words = (w) => w.split(' ');
 const PARTS = {
-  Source: words('dotScale source sample text family face weight size track lineH align textCase wide slant textRot textX textY fit pattern patType globeShape globeStep patScale patDot patFall patRot patSpin patBlend patX patY patCount patRings patRingsR patCols patRows patStagger patN patTilt balls blend newR'),
+  Source: words('dotScale source sample text family face weight size track lineH align textCase wide slant textRot textX textY fit imgData imgStep imgDot imgContrast imgInvert imgMelt pattern patType globeShape globeStep patScale patDot patFall patRot patSpin patBlend patX patY patCount patRings patRingsR patCols patRows patStagger patN patTilt balls blend newR'),
   Deform: words('points fringe showHandles'),
   Motion: words('heatTrail monoHeat heatMove heatSize heatPull stretchTwist spread drift speed cursor mFloat mPulse mOrbit mMagnet beat beatRate beatTravel'),
   Shape: words('gooBlur thr softEdge detail rough depth depthAuto depthFrac soft round'),
