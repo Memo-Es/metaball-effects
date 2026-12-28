@@ -2263,7 +2263,11 @@ const fromCode = (c) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob
 function openLink() {
   const m = location.hash.match(/^#s=([\w-]+)$/); if (!m) return;
   try { applySettings(fromCode(m[1])); } catch (e) {}
+  history.replaceState(null, '', location.pathname + location.search);   // a link applies once, so a reload keeps later changes
 }
+// the last setup survives a reload
+function restoreLast() { try { const v = localStorage.getItem('metaball-last'); if (v && !location.hash.startsWith('#s=')) applySettings(JSON.parse(v)); } catch (e) {} }
+function keepLast() { if (document.hidden) return; try { localStorage.setItem('metaball-last', JSON.stringify(snapshot())); } catch (e) {} }
 const lookName = h('input', { class: 'text-input', type: 'text', placeholder: 'Name this look', maxlength: 40 });
 const lookList = h('div', { class: 'select-row' });
 const lookMsg = h('div', { class: 'hint' }, '');
@@ -2319,7 +2323,8 @@ $('pause').addEventListener('click', () => { playing = !playing; $('pause').text
 $('replay').addEventListener('click', () => { t = 0; dirty = true; });
 document.addEventListener('keydown', (e) => { if (e.code === 'Space' && !/INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName)) { e.preventDefault(); $('pause').click(); } });
 
-allocSim(); buildLut(); applyStyle('Aura'); openLink(); window.addEventListener('hashchange', openLink);
+allocSim(); buildLut(); applyStyle('Aura'); restoreLast(); openLink(); window.addEventListener('hashchange', openLink);
+setInterval(keepLast, 1000); window.addEventListener('pagehide', keepLast);
 // ---------- live link: when the MCP server serves this page, an assistant works on what is on screen ----------
 function liveRun(cmd, args) {
   if (cmd === 'screenshot') {   // render and copy in one go, the drawing buffer is not kept
